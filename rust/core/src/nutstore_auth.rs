@@ -1,0 +1,284 @@
+//! 坚果云 Provider 的认证状态机（离线实现，不联网）。
+//!
+//! 边界（对应 T-201 的约束）：
+//! - 协议细节全部留在 Rust，Kotlin 只看到通用 `NetdiskClient` / 不透明 `Session`；
+//! - 这里**不注册**到 `provider_ids()` / `NetdiskClient::new`，因为那会改变
+//!   UniFFI 对外接口面并连带要求更新既有 22 条仪器测试断言；
+//!   注册是后续单独一步（本文件因此是纯 Rust 内部模块，可独立测试）。
+//! - 没有任何真实网络调用：`HttpTransport` 由调用方注入，测试用
+//!   [`crate::http::RecordingTransport`] 回放脱敏固定响应。
+//! - 凭据只在结构体内部保存，`Debug` 实现显式脱敏，避免日志泄漏。
+
+use std::fmt;
+use std::sync::Arc;
+
+use crate::error::NetdiskError;
+use crate::http::{HttpRequest, HttpTransport, HttpResponse};
+use crate::model::AuthInput;
+use crate::nutstore_wire::{self, CaptchaTicket, LoginRequest, LoginResponse};
+
+/// 认证后的会话凭据。
+///
+/// **不实现 `Debug` 派生**：见下面手写的 `Debug`，token 只显示长度。
+#[derive(Clone, PartialEq, Eq)]
+pub struct NutstoreCredentials {
+    pub token: String,
+    pub user_name: String,
+    pub uid: String,
+}
+
+impl fmt::Debug for NutstoreCredentials {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NutstoreCredentials")
+            .field("user_name", &self.user_name)
+            .field("uid", &self.uid)
+            .field("token_len", &self.token.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// 认证状态。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AuthState {
+    /// 尚未登录。
+    Anonymous,
+    /// 已登录，持有凭据。
+    LoggedIn(NutstoreCredentials),
+}
+
+impl AuthState {
+    /// 是否已登录。
+    pub fn is_logged_in(&self) -> bool {
+        matches!(self, Self::LoggedIn(_))
+    }
+
+    /// 取凭据；未登录返回 None。
+    pub fn credentials(&self) -> Option<&NutstoreCredentials> {
+        match self {
+            Self::LoggedIn(creds) => Some(creds),
+            Self::Anonymous => None,
+        }
+    }
+}
+
+/// 坚果云 Adapter（认证部分）。
+pub struct NutstoreAuth {
+    transport: Arc<dyn HttpTransport>,
+    host: String,
+    user_agent: String,
+    accept_language: String,
+    state: AuthState,
+}
+
+impl NutstoreAuth {
+    /// 用注入的传输层构造；生产实现自己提供真实传输层。
+    pub fn new(transport: Arc<dyn HttpTransport>, user_agent: impl Into<String>) -> Self {
+        Self {
+            transport,
+            host: nutstore_wire::DEFAULT_HOST.to_string(),
+            user_agent: user_agent.into(),
+            accept_language: "zh_CN".to_string(),
+            state: AuthState::Anonymous,
+        }
+    }
+
+    /// 覆盖服务地址（企业版/自建域名场景；默认 app.jianguoyun.com）。
+    pub fn with_host(mut self, host: impl Into<String>) -> Self {
+        self.host = host.into();
+        self
+    }
+
+    /// 覆盖 Accept-Language。
+    pub fn with_accept_language(mut self, language: impl Into<String>) -> Self {
+        self.accept_language = language.into();
+        self
+    }
+
+    /// 当前认证状态。
+    pub fn state(&self) -> &AuthState {
+        &self.state
+    }
+
+    /// 退出登录：清空内部凭据。
+    pub fn sign_out(&mut self) {
+        self.state = AuthState::Anonymous;
+    }
+
+    /// 用统一认证输入登录。
+    ///
+    /// 支持密码与两步验证码；短信/扫码路径在坚果云的静态证据里不完整，
+    /// 这里明确返回 `Unsupported`，不猜协议。
+    pub fn connect(&mut self, auth: &AuthInput) -> Result<(), NetdiskError> {
+        match auth {
+            AuthInput::Password { account, password } => self.connect_with_password(account, password, None, None),
+            AuthInput::SmsCode { .. } | AuthInput::ScanCode { .. } => Err(NetdiskError::Unsupported {
+                detail: format!(
+                    "坚果云的 {} 登录在静态证据里未还原完整协议，暂不支持",
+                    auth.redacted_kind()
+                ),
+            }),
+        }
+    }
+
+    /// 账号密码登录（可带两步验证码与人机验证票据）。
+    pub fn connect_with_password(
+        &mut self,
+        account: &str,
+        password: &str,
+        two_factor_passcode: Option<&str>,
+        captcha: Option<CaptchaTicket>,
+    ) -> Result<(), NetdiskError> {
+        if account.is_empty() || password.is_empty() {
+            return Err(NetdiskError::InvalidArgument {
+                detail: "账号与密码都不能为空".to_string(),
+            });
+        }
+        let mut request = LoginRequest::password_only(account, password);
+        request.two_factor_passcode = two_factor_passcode.map(|v| v.to_string());
+        request.captcha = captcha;
+        let http: HttpRequest = request.to_http(&self.host, &self.user_agent, &self.accept_language);
+        let response: HttpResponse = self.transport.execute(&http)?;
+        let parsed: LoginResponse = nutstore_wire::parse_login_response(response.status, &response.body)?;
+        self.state = AuthState::LoggedIn(NutstoreCredentials {
+            token: parsed.token,
+            user_name: if parsed.user_name.is_empty() { account.to_string() } else { parsed.user_name },
+            uid: parsed.uid,
+        });
+        Ok(())
+    }
+
+    /// 构造 Authorization 头；未登录返回 `InvalidSession`。
+    pub fn authorization_header(&self) -> Result<String, NetdiskError> {
+        let creds = self.state.credentials().ok_or_else(|| NetdiskError::InvalidSession {
+            detail: "尚未登录".to_string(),
+        })?;
+        Ok(nutstore_wire::authorization(&creds.token, &creds.uid, &creds.user_name))
+    }
+
+    /// 不带请求头（无 token）构造一个已登录的 Adapter，供文件接口测试用。
+    pub fn with_credentials_for_test(
+        transport: Arc<dyn HttpTransport>,
+        user_agent: impl Into<String>,
+        credentials: NutstoreCredentials,
+    ) -> Self {
+        let mut adapter = Self::new(transport, user_agent);
+        adapter.state = AuthState::LoggedIn(credentials);
+        adapter
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::http::{FailingTransport, RecordingTransport};
+
+    fn adapter(responses: Vec<HttpResponse>) -> NutstoreAuth {
+        NutstoreAuth::new(
+            Arc::new(RecordingTransport::new(responses)),
+            nutstore_wire::user_agent("14", "Pixel 8", "4.26.5"),
+        )
+    }
+
+    #[test]
+    fn successful_login_stores_credentials_and_marks_state() {
+        let auth = adapter(vec![HttpResponse::ok(br#"{"token":"tok-1","userName":"alice","uid":"42"}"#.to_vec())]);
+        let mut auth = auth;
+        auth.connect_with_password("alice@example.test", "alpha-pass-123", None, None)
+            .expect("登录应成功");
+        assert!(auth.state().is_logged_in());
+        let creds = auth.state().credentials().expect("应有凭据");
+        assert_eq!(creds.token, "tok-1");
+        assert_eq!(creds.uid, "42");
+    }
+
+    #[test]
+    fn authorization_header_is_built_from_stored_credentials() {
+        let mut auth = adapter(vec![HttpResponse::ok(br#"{"token":"tok-1","userName":"alice","uid":"42"}"#.to_vec())]);
+        auth.connect_with_password("alice@example.test", "alpha-pass-123", None, None).expect("登录应成功");
+        assert_eq!(auth.authorization_header().expect("应能构造"), "dG9rLTE=-NDI=:alice");
+    }
+
+    #[test]
+    fn anonymous_adapter_cannot_build_authorization_header() {
+        let auth = adapter(vec![]);
+        assert!(matches!(auth.authorization_header(), Err(NetdiskError::InvalidSession { .. })));
+    }
+
+    #[test]
+    fn wrong_password_maps_to_auth_failed_and_keeps_state_anonymous() {
+        let mut auth = adapter(vec![HttpResponse::with_status(
+            400,
+            br#"{"errorCode":"AuthenticationFailed","detailMsg":"bad","payload":null}"#.to_vec(),
+        )]);
+        let err = auth
+            .connect_with_password("alice@example.test", "wrong", None, None)
+            .expect_err("应失败");
+        assert!(matches!(err, NetdiskError::AuthFailed { .. }));
+        assert!(!auth.state().is_logged_in(), "失败后必须保持未登录");
+    }
+
+    #[test]
+    fn two_factor_requirement_surfaces_human_verification() {
+        let mut auth = adapter(vec![HttpResponse::with_status(
+            400,
+            br#"{"errorCode":"NeedTwoFactorsAuthentication","detailMsg":"","payload":null}"#.to_vec(),
+        )]);
+        let err = auth
+            .connect_with_password("alice@example.test", "alpha-pass-123", None, None)
+            .expect_err("应失败");
+        assert!(matches!(err, NetdiskError::HumanVerificationRequired { .. }));
+    }
+
+    #[test]
+    fn sms_and_scan_login_are_explicitly_unsupported() {
+        let mut auth = adapter(vec![]);
+        let sms = AuthInput::SmsCode {
+            phone: "13000000000".to_string(),
+            code: "111111".to_string(),
+            request_id: None,
+        };
+        assert!(matches!(auth.connect(&sms), Err(NetdiskError::Unsupported { .. })));
+        let scan = AuthInput::ScanCode { ticket: "t".to_string() };
+        assert!(matches!(auth.connect(&scan), Err(NetdiskError::Unsupported { .. })));
+    }
+
+    #[test]
+    fn empty_credentials_are_rejected_before_any_request() {
+        let mut auth = adapter(vec![]);
+        assert!(matches!(
+            auth.connect_with_password("", "x", None, None),
+            Err(NetdiskError::InvalidArgument { .. })
+        ));
+    }
+
+    #[test]
+    fn network_failure_is_classified_as_network_error() {
+        let transport: Arc<dyn HttpTransport> = Arc::new(FailingTransport::new("超时"));
+        let mut auth = NutstoreAuth::new(transport, "NutstoreApp-Android-14-Pixel-4.26.5");
+        assert!(matches!(
+            auth.connect_with_password("alice@example.test", "alpha-pass-123", None, None),
+            Err(NetdiskError::Network { .. })
+        ));
+    }
+
+    #[test]
+    fn sign_out_clears_credentials() {
+        let mut auth = adapter(vec![HttpResponse::ok(br#"{"token":"tok-1","userName":"alice","uid":"42"}"#.to_vec())]);
+        auth.connect_with_password("alice@example.test", "alpha-pass-123", None, None).expect("登录应成功");
+        auth.sign_out();
+        assert!(!auth.state().is_logged_in());
+        assert!(auth.authorization_header().is_err());
+    }
+
+    #[test]
+    fn credentials_debug_does_not_leak_token() {
+        let creds = NutstoreCredentials {
+            token: "super-secret-token-value".to_string(),
+            user_name: "alice".to_string(),
+            uid: "42".to_string(),
+        };
+        let rendered = format!("{creds:?}");
+        assert!(!rendered.contains("super-secret-token-value"), "{rendered}");
+        assert!(rendered.contains("token_len"), "{rendered}");
+    }
+}

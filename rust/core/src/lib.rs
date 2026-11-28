@@ -18,6 +18,7 @@ pub mod mock_alpha;
 pub mod mock_beta;
 pub mod mock_common;
 pub mod model;
+pub mod nutstore_auth;
 pub mod nutstore_wire;
 pub mod provider;
 
