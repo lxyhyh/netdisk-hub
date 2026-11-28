@@ -62,7 +62,14 @@ def main() -> int:
             errors += int(suite.get("errors", "0"))
             skipped += int(suite.get("skipped", "0"))
             for case in suite.iter("testcase"):
-                seen.add(case.get("name", ""))
+                # JUnit XML 里的 name 不是裸方法名：Kotlin/JUnit5 通过 Gradle 产出的是
+                # "方法名()" 形式（参数化用例还会带 "(类型)"）。这里统一归一化，
+                # 否则必备用例名永远对不上。
+                name = case.get("name", "")
+                seen.add(name)
+                normalized = name.split("(")[0].strip()
+                if normalized:
+                    seen.add(normalized)
         print("%-70s tests=%s failures=%s errors=%s skipped=%s"
               % (os.path.basename(path), suite.get("tests"), suite.get("failures"),
                  suite.get("errors"), suite.get("skipped")))
