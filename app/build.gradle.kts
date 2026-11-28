@@ -256,6 +256,27 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // T-002e：宿主机 JVM 单元测试（与 androidTest 的仪器测试严格分开）
+    //
+    // isReturnDefaultValues = true 是必需的：ProviderUseCases.requireBackgroundThread 会调
+    // android.os.Looper.myLooper()，在宿主机上 android.jar 只是桩，不开这个开关会抛
+    // "Method myLooper in android.os.Looper not mocked"，整类用例直接报错。
+    // 打开后桩方法返回默认值（Looper.myLooper() 为 null），正好等于「不在主线程」。
+    testOptions {
+        unitTests {
+            isReturnDefaultValues = true
+            all { test ->
+                test.useJUnitPlatform()
+                test.reports.junitXml.required.set(true)
+                test.reports.html.required.set(true)
+                test.testLogging {
+                    events("passed", "skipped", "failed")
+                    exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+                }
+            }
+        }
+    }
+
 }
 
 // AGP 9 移除了 android.kotlinOptions，必须用顶层 kotlin 块
@@ -276,6 +297,14 @@ dependencies {
     // 必须带 @aar：普通 jar 里没有 jni/<abi>/libjnidispatch.so，运行期注册必失败。
     // 版本在 gradle/libs.versions.toml 的 [versions].jna 锁定。
     implementation("net.java.dev.jna:jna:" + libs.versions.jna.get() + "@aar")
+
+    // T-002e：宿主机 JVM 单元测试（JUnit 5.14.x）。
+    // 与下面 T-003 的仪器测试是两条独立的执行链，互不替代：
+    // JVM 测试跑 :app:testDebugUnitTest，不需要设备、不加载 .so；
+    // 仪器测试跑 :app:connectedDebugAndroidTest，只能在模拟器或真机上跑。
+    // junit-platform-launcher 必须显式声明：Gradle 9 的 Test 任务不再自带它。
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.platform.launcher)
 
     // T-003 / T-103：仪器测试依赖。见 docs/ADR/ADR-005-android-instrumentation-test.md。
     // 断言只用 JUnit4 内置 org.junit.Assert，不引 MockK / Mockito / Espresso。

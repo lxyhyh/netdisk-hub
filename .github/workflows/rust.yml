@@ -4,6 +4,9 @@ name: rust
 # 目标：Rust 1.100.0 + cargo-ndk 4.1.2 + NDK r30 (30.0.16248370)
 #      产出 arm64-v8a / x86_64 两个 .so 并作为 artifact 下载
 # 本轮不含 UniFFI 绑定、不含 Kotlin 集成、不改 APK 打包流程
+#
+# 触发范围已限定为 rust/** 与本文件，纯文档改动不会触发本 workflow；
+# 宿主机测试的权威门禁在 test.yml。
 
 on:
   push:

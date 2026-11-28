@@ -1,0 +1,124 @@
+name: test
+
+# T-002e：独立测试基线（宿主机 JVM + Rust），与 build.yml 分工明确
+#
+#   build.yml —— APK 打包、双 ABI 原生库校验、16KB 对齐、设备上的 instrumentation 测试
+#   test.yml  —— Rust 单元测试（cargo test）与 Kotlin JVM 单元测试（JUnit 5）
+#
+# 两者不互相替代：JVM 单元测试不需要设备、不加载 .so；instrumentation 测试只能在
+# 模拟器/真机上跑，属于 build.yml 的职责。把 instrumentation 复制进本 workflow 是错的。
+#
+# 为什么这里也要装 NDK / Rust / cargo-ndk：app 模块主源码 import 了 UniFFI 生成的
+# Kotlin 绑定，而绑定要从 cargo-ndk 产出的 cdylib 里反推生成。所以要编译 :app 的任何
+# 源码（包括 unit test 源码）都离不开这条 Rust 交叉编译链，这不是冗余步骤。
+
+on:
+  push:
+    branches: [ master ]
+    paths-ignore:
+      - 'docs/**'
+      - 'reverse/**'
+      - '**/*.md'
+  pull_request:
+    branches: [ master ]
+    paths-ignore:
+      - 'docs/**'
+      - 'reverse/**'
+      - '**/*.md'
+  workflow_dispatch:
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 9.7.0
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.7.0'
+
+      - name: Install Android SDK platform 37, build-tools 36, NDK r30
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "${ANDROID_HOME:?}" -maxdepth 4 -type f -name sdkmanager | head -n 1)"
+          fi
+          echo "sdkmanager = $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-37.0" "build-tools;36.0.0" "ndk;30.0.16248370"
+          ln -sfn "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+          NDK_DIR="${ANDROID_HOME}/ndk/30.0.16248370"
+          test -d "$NDK_DIR" || { echo "::error::missing $NDK_DIR"; exit 1; }
+          NDK_REV="$(grep '^Pkg.Revision' "$NDK_DIR/source.properties" | sed 's/.*= *//')"
+          if [ "$NDK_REV" != "30.0.16248370" ]; then
+            echo "::error::NDK revision mismatch: got $NDK_REV"
+            exit 1
+          fi
+          {
+            echo "ANDROID_NDK_HOME=$NDK_DIR"
+            echo "ANDROID_NDK_ROOT=$NDK_DIR"
+            echo "ANDROID_NDK=$NDK_DIR"
+          } >> "$GITHUB_ENV"
+
+      - name: Install Rust 1.100.0 with Android targets
+        uses: dtolnay/rust-toolchain@1.100.0
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - name: Install cargo-ndk 4.1.2
+        run: cargo install cargo-ndk --version 4.1.2 --locked
+
+      - name: Verify toolchain versions
+        run: |
+          set -euo pipefail
+          RUSTC_VER="$(rustc -V)"
+          echo "rustc: $RUSTC_VER"
+          echo "cargo: $(cargo -V)"
+          echo "NDK  : $ANDROID_NDK_HOME"
+          case "$RUSTC_VER" in
+            "rustc 1.100.0 "*) ;;
+            *) echo "::error::unexpected rustc: $RUSTC_VER"; exit 1 ;;
+          esac
+          cargo ndk --version | grep -q "cargo-ndk 4.1.2" \
+            || { echo "::error::unexpected cargo-ndk version"; exit 1; }
+          echo "java: $(java -version 2>&1 | head -n 1)"
+
+      - name: Run Rust tests
+        working-directory: rust
+        run: |
+          set -euo pipefail
+          cargo test --workspace --locked --no-fail-fast 2>&1 | tee /tmp/rust-test.log
+
+      - name: Verify Rust test counts and emit JUnit XML
+        run: python3 scripts/verify-rust-tests.py /tmp/rust-test.log app/build/test-results/rust/rust-tests.xml
+
+      - name: Run Kotlin JVM unit tests
+        run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Verify Kotlin test counts
+        run: python3 scripts/verify-jvm-tests.py
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: |
+            app/build/test-results/**/*.xml
+            app/build/reports/tests/**
+            /tmp/rust-test.log
+          if-no-files-found: error

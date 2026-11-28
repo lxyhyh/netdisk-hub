@@ -1,14 +1,28 @@
 name: build
 
-# T-002e 第 3 轮：Rust UniFFI 导出 → 双 ABI 交叉编译 → Kotlin 绑定生成
-#              → Kotlin 编译 → APK 打包 → APK 原生库静态检查
-# 本轮只验证构建与静态产物，不执行任何 Rust 代码（运行时端到端属 T-003）
+# build：Android 制品链路（真机侧验证的唯一入口）
+#
+# 职责边界（与 test.yml 分工，两者不互相替代）：
+#   build.yml —— NDK/Rust 交叉编译 → Kotlin 绑定生成 → APK 打包 → 双 ABI 原生库与
+#                16KB 对齐静态检查 → 模拟器上跑 instrumentation 测试
+#   test.yml  —— 宿主机 Rust 单元测试（cargo test）与 Kotlin JVM 单元测试（JUnit 5）
+#
+# 这里保留一次 cargo test 只是防回归的快速冒烟；权威的测试数量门禁在 test.yml。
+# 触发策略与 docs/TASKS.md 的 CI 分档一致：docs/ 与 reverse/ 的纯文档改动不触发构建。
 
 on:
   push:
     branches: [ master ]
+    paths-ignore:
+      - 'docs/**'
+      - 'reverse/**'
+      - '**/*.md'
   pull_request:
     branches: [ master ]
+    paths-ignore:
+      - 'docs/**'
+      - 'reverse/**'
+      - '**/*.md'
   workflow_dispatch:
 
 concurrency:
@@ -105,9 +119,10 @@ jobs:
       # T-101 / T-102：统一 Provider 核心与两个 MockProvider 的单元测试。
       # 宿主目标测试，不需要 NDK / Android 工具链；--locked 锁 rust/Cargo.lock。
       # 契约测试（两个 Mock 跑同一套断言）就在这一步里，失败即令 workflow 失败。
-      - name: Run Rust unit tests
+      # 冒烟性质：真正的测试数量门禁在 test.yml，这里只是失败时能更快定位
+      - name: Run Rust unit tests (smoke)
         working-directory: rust
-        run: cargo test --workspace --locked -- --nocapture
+        run: cargo test --workspace --locked --no-fail-fast
 
       # 这一步同时触发 cargoNdkBuild（cargo ndk 交叉编译）与
       # generateUniffiBindings（cargo build uniffi-bindgen + 抽元数据生成绑定）

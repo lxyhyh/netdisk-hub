@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""校验 Kotlin JVM 单元测试的实测结果。
+
+用法：
+    python3 scripts/verify-jvm-tests.py [测试结果目录]
+
+默认读取 app/build/test-results/testDebugUnitTest。校验项（任一不满足即 exit 1）：
+  1. 目录里至少有一个 TEST-*.xml
+  2. 合计 tests >= MIN_TESTS
+  3. 合计 failures == 0、errors == 0、skipped == 0
+  4. REQUIRED_CASES 里每个用例名都真实出现在报告中（防止某个测试类被删/被改名后
+     只剩零散用例仍然"通过"）
+  5. app/build/reports/tests 下的 HTML 报告存在（报告上传依赖它）
+"""
+
+import glob
+import os
+import sys
+import xml.etree.ElementTree as ET
+
+MIN_TESTS = 27
+
+RESULT_DIR = "app/build/test-results/testDebugUnitTest"
+HTML_DIR = "app/build/reports/tests/testDebugUnitTest"
+
+REQUIRED_CASES = [
+    "successReturnsValue",
+    "failureReturnsError",
+    "networkIsRetryable",
+    "rateLimitedIsRetryableAndCarriesDelay",
+    "everyOtherKindIsNotRetryable",
+    "errorKindHasExactlyTenCategories",
+    "allTenRustVariantsMapToDistinctCategories",
+    "unknownHandleFailsWithInvalidSession",
+    "handleFromAnotherInstanceIsRejected",
+    "closeIsIdempotent",
+    "closingReleasesPreviouslyKnownHandles",
+    "requestOnUnknownHandleIsRejectedBeforeTouchingRust",
+    "handleToStringDoesNotLeakSecret",
+]
+
+
+def main() -> int:
+    result_dir = sys.argv[1] if len(sys.argv) > 1 else RESULT_DIR
+    files = sorted(glob.glob(os.path.join(result_dir, "TEST-*.xml")))
+    if not files:
+        print("::error::no TEST-*.xml under %s" % result_dir)
+        return 1
+
+    total = failures = errors = skipped = 0
+    seen = set()
+    for path in files:
+        try:
+            root = ET.parse(path).getroot()
+        except ET.ParseError as exc:
+            print("::error::cannot parse %s: %s" % (path, exc))
+            return 1
+        suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
+        for suite in suites:
+            total += int(suite.get("tests", "0"))
+            failures += int(suite.get("failures", "0"))
+            errors += int(suite.get("errors", "0"))
+            skipped += int(suite.get("skipped", "0"))
+            for case in suite.iter("testcase"):
+                seen.add(case.get("name", ""))
+        print("%-70s tests=%s failures=%s errors=%s skipped=%s"
+              % (os.path.basename(path), suite.get("tests"), suite.get("failures"),
+                 suite.get("errors"), suite.get("skipped")))
+
+    print("kotlin totals: tests=%d failures=%d errors=%d skipped=%d"
+          % (total, failures, errors, skipped))
+
+    problems = []
+    if total < MIN_TESTS:
+        problems.append("tests %d < required %d" % (total, MIN_TESTS))
+    if failures != 0:
+        problems.append("failures %d != 0" % failures)
+    if errors != 0:
+        problems.append("errors %d != 0" % errors)
+    if skipped != 0:
+        problems.append("skipped %d != 0 (stage 1 forbids skipping cases)" % skipped)
+    missing = [c for c in REQUIRED_CASES if c not in seen]
+    if missing:
+        problems.append("missing required cases: %s" % ", ".join(missing))
+    if not os.path.isdir(HTML_DIR):
+        problems.append("HTML report directory missing: %s" % HTML_DIR)
+
+    if problems:
+        for p in problems:
+            print("::error::%s" % p)
+        return 1
+    print("kotlin test gate OK")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
