@@ -45,19 +45,27 @@ pub enum NetdiskError {
 impl NetdiskError {
     /// 便于内部构造短错误。
     pub(crate) fn invalid_argument(detail: impl Into<String>) -> Self {
-        Self::InvalidArgument { detail: detail.into() }
+        Self::InvalidArgument {
+            detail: detail.into(),
+        }
     }
 
     pub(crate) fn internal(detail: impl Into<String>) -> Self {
-        Self::Internal { detail: detail.into() }
+        Self::Internal {
+            detail: detail.into(),
+        }
     }
 
     pub(crate) fn unsupported(detail: impl Into<String>) -> Self {
-        Self::Unsupported { detail: detail.into() }
+        Self::Unsupported {
+            detail: detail.into(),
+        }
     }
 
     pub(crate) fn auth_failed(detail: impl Into<String>) -> Self {
-        Self::AuthFailed { detail: detail.into() }
+        Self::AuthFailed {
+            detail: detail.into(),
+        }
     }
 }
 

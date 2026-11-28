@@ -6,7 +6,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::error::NetdiskError;
-use crate::model::{ListOptions, Page, Quota, RemoteFile, RemotePath, TransferOpts, TransferReport};
+use crate::model::{
+    ListOptions, Page, Quota, RemoteFile, RemotePath, TransferOpts, TransferReport,
+};
 
 /// 一个文件条目的元数据。
 #[derive(Debug, Clone)]
@@ -30,7 +32,14 @@ impl MockFs {
     pub(crate) fn new(total_bytes: u64, id_prefix: &'static str, default_page_size: u32) -> Self {
         let mut dirs = BTreeSet::new();
         dirs.insert(RemotePath::ROOT.to_string());
-        Self { dirs, files: BTreeMap::new(), total_bytes, next_id: 1, id_prefix, default_page_size }
+        Self {
+            dirs,
+            files: BTreeMap::new(),
+            total_bytes,
+            next_id: 1,
+            id_prefix,
+            default_page_size,
+        }
     }
 
     fn next_entry_id(&mut self) -> String {
@@ -61,39 +70,63 @@ impl MockFs {
     /// 新建目录。父目录必须存在且为目录。
     pub(crate) fn mkdir(&mut self, path: &RemotePath) -> Result<(), NetdiskError> {
         if self.exists(path) {
-            return Err(NetdiskError::AlreadyExists { path: path.value.clone() });
+            return Err(NetdiskError::AlreadyExists {
+                path: path.value.clone(),
+            });
         }
         let parent = path.parent();
         if !self.is_dir(&parent) {
-            return Err(NetdiskError::invalid_argument(format!("父目录不存在：{}", parent.value)));
+            return Err(NetdiskError::invalid_argument(format!(
+                "父目录不存在：{}",
+                parent.value
+            )));
         }
         self.dirs.insert(path.value.clone());
         Ok(())
     }
 
     /// 列目录（支持游标分页）。
-    pub(crate) fn list(&self, path: &RemotePath, options: &ListOptions) -> Result<Page, NetdiskError> {
+    pub(crate) fn list(
+        &self,
+        path: &RemotePath,
+        options: &ListOptions,
+    ) -> Result<Page, NetdiskError> {
         if !self.is_dir(path) {
-            return Err(NetdiskError::NotFound { path: path.value.clone() });
+            return Err(NetdiskError::NotFound {
+                path: path.value.clone(),
+            });
         }
-        let page_size = if options.page_size == 0 { self.default_page_size } else { options.page_size };
+        let page_size = if options.page_size == 0 {
+            self.default_page_size
+        } else {
+            options.page_size
+        };
         let mut entries = self.children(path);
         if let Some(cursor) = &options.cursor {
             entries.retain(|entry| &entry.name > cursor);
         }
         let has_more = entries.len() > page_size as usize;
-        let mut page_entries: Vec<RemoteFile> = entries.into_iter().take(page_size as usize).collect();
+        let mut page_entries: Vec<RemoteFile> =
+            entries.into_iter().take(page_size as usize).collect();
         let next_cursor = if has_more {
             page_entries.last().map(|entry| entry.name.clone())
         } else {
             None
         };
         page_entries.shrink_to_fit();
-        Ok(Page { entries: page_entries, next_cursor, has_more })
+        Ok(Page {
+            entries: page_entries,
+            next_cursor,
+            has_more,
+        })
     }
 
     fn children(&self, dir: &RemotePath) -> Vec<RemoteFile> {
-        let prefix = if dir.is_root() { "/".to_string() } else { format!("{}/", dir.value) };
+        let prefix = if dir.is_root() {
+            "/".to_string()
+        } else {
+            format!("{}/", dir.value)
+        };
         let mut out: Vec<RemoteFile> = Vec::new();
         for path in &self.dirs {
             if path == &dir.value {
@@ -105,7 +138,9 @@ impl MockFs {
             {
                 out.push(RemoteFile {
                     name: name.to_string(),
-                    path: RemotePath { value: path.clone() },
+                    path: RemotePath {
+                        value: path.clone(),
+                    },
                     is_dir: true,
                     size: 0,
                     modified_ms: None,
@@ -120,7 +155,9 @@ impl MockFs {
             {
                 out.push(RemoteFile {
                     name: name.to_string(),
-                    path: RemotePath { value: path.clone() },
+                    path: RemotePath {
+                        value: path.clone(),
+                    },
                     is_dir: false,
                     size: entry.data.len() as u64,
                     modified_ms: Some(entry.modified_ms),
@@ -133,21 +170,33 @@ impl MockFs {
     }
 
     /// 写入文件（供种子数据与上传共用）。
-    pub(crate) fn put_file(&mut self, path: &RemotePath, data: Vec<u8>, options: &TransferOpts) -> Result<TransferReport, NetdiskError> {
+    pub(crate) fn put_file(
+        &mut self,
+        path: &RemotePath,
+        data: Vec<u8>,
+        options: &TransferOpts,
+    ) -> Result<TransferReport, NetdiskError> {
         if path.is_root() {
             return Err(NetdiskError::invalid_argument("不能写入根目录"));
         }
         let parent = path.parent();
         if !self.is_dir(&parent) {
-            return Err(NetdiskError::invalid_argument(format!("父目录不存在：{}", parent.value)));
+            return Err(NetdiskError::invalid_argument(format!(
+                "父目录不存在：{}",
+                parent.value
+            )));
         }
         if self.is_dir(path) {
-            return Err(NetdiskError::AlreadyExists { path: path.value.clone() });
+            return Err(NetdiskError::AlreadyExists {
+                path: path.value.clone(),
+            });
         }
         let resumed_from = match self.files.get(&path.value) {
             Some(existing) => {
                 if !options.overwrite {
-                    return Err(NetdiskError::AlreadyExists { path: path.value.clone() });
+                    return Err(NetdiskError::AlreadyExists {
+                        path: path.value.clone(),
+                    });
                 }
                 if options.resume_from > existing.data.len() as u64 {
                     return Err(NetdiskError::invalid_argument("续传起点超过已有文件长度"));
@@ -172,8 +221,18 @@ impl MockFs {
             None => self.next_entry_id(),
         };
         let modified_ms = self.next_modified_ms();
-        self.files.insert(path.value.clone(), Entry { data: merged, modified_ms, id });
-        Ok(TransferReport { bytes: written, resumed_from })
+        self.files.insert(
+            path.value.clone(),
+            Entry {
+                data: merged,
+                modified_ms,
+                id,
+            },
+        );
+        Ok(TransferReport {
+            bytes: written,
+            resumed_from,
+        })
     }
 
     /// 读取完整文件内容。续传切片由调用方负责，这样元数据（总长度）只有一处真相。
@@ -182,9 +241,14 @@ impl MockFs {
             Some(entry) => Ok(entry.data.clone()),
             None => {
                 if self.is_dir(path) {
-                    return Err(NetdiskError::invalid_argument(format!("目标是目录，不能下载：{}", path.value)));
+                    return Err(NetdiskError::invalid_argument(format!(
+                        "目标是目录，不能下载：{}",
+                        path.value
+                    )));
                 }
-                Err(NetdiskError::NotFound { path: path.value.clone() })
+                Err(NetdiskError::NotFound {
+                    path: path.value.clone(),
+                })
             }
         }
     }
@@ -195,7 +259,9 @@ impl MockFs {
             return Ok(());
         }
         if !self.is_dir(path) {
-            return Err(NetdiskError::NotFound { path: path.value.clone() });
+            return Err(NetdiskError::NotFound {
+                path: path.value.clone(),
+            });
         }
         if path.is_root() {
             return Err(NetdiskError::invalid_argument("不能删除根目录"));
@@ -204,23 +270,37 @@ impl MockFs {
         let has_child_dir = self.dirs.iter().any(|dir| dir.starts_with(&prefix));
         let has_child_file = self.files.keys().any(|file| file.starts_with(&prefix));
         if has_child_dir || has_child_file {
-            return Err(NetdiskError::invalid_argument(format!("目录非空，不能删除：{}", path.value)));
+            return Err(NetdiskError::invalid_argument(format!(
+                "目录非空，不能删除：{}",
+                path.value
+            )));
         }
         self.dirs.remove(&path.value);
         Ok(())
     }
 
     /// 重命名 / 移动。
-    pub(crate) fn rename(&mut self, from: &RemotePath, to: &RemotePath) -> Result<(), NetdiskError> {
+    pub(crate) fn rename(
+        &mut self,
+        from: &RemotePath,
+        to: &RemotePath,
+    ) -> Result<(), NetdiskError> {
         if !self.exists(from) {
-            return Err(NetdiskError::NotFound { path: from.value.clone() });
+            return Err(NetdiskError::NotFound {
+                path: from.value.clone(),
+            });
         }
         if to.is_root() || self.exists(to) {
-            return Err(NetdiskError::AlreadyExists { path: to.value.clone() });
+            return Err(NetdiskError::AlreadyExists {
+                path: to.value.clone(),
+            });
         }
         let parent = to.parent();
         if !self.is_dir(&parent) {
-            return Err(NetdiskError::invalid_argument(format!("目标父目录不存在：{}", parent.value)));
+            return Err(NetdiskError::invalid_argument(format!(
+                "目标父目录不存在：{}",
+                parent.value
+            )));
         }
         if let Some(mut entry) = self.files.remove(&from.value) {
             entry.modified_ms = self.next_modified_ms();
@@ -261,7 +341,15 @@ impl MockFs {
 
     /// 配额。
     pub(crate) fn quota(&self) -> Quota {
-        let used: u64 = self.files.values().map(|entry| entry.data.len() as u64).sum();
-        Quota { used_bytes: used, total_bytes: Some(self.total_bytes), file_count: Some(self.files.len() as u64) }
+        let used: u64 = self
+            .files
+            .values()
+            .map(|entry| entry.data.len() as u64)
+            .sum();
+        Quota {
+            used_bytes: used,
+            total_bytes: Some(self.total_bytes),
+            file_count: Some(self.files.len() as u64),
+        }
     }
 }

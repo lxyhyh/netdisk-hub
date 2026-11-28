@@ -13,7 +13,10 @@ use std::sync::Arc;
 use crate::error::NetdiskError;
 use crate::mock_alpha::MockAlpha;
 use crate::mock_beta::MockBeta;
-use crate::model::{AuthInput, ListOptions, Page, ProviderInfo, Quota, RemoteFile, RemotePath, TransferOpts, TransferReport};
+use crate::model::{
+    AuthInput, ListOptions, Page, ProviderInfo, Quota, RemoteFile, RemotePath, TransferOpts,
+    TransferReport,
+};
 use crate::provider::{ProviderBackend, SessionContext};
 
 /// 已注册的 Provider 标识列表。Kotlin 用它渲染账号类型选择器。
@@ -67,7 +70,9 @@ impl NetdiskClient {
             "mock-alpha" => Arc::new(MockAlpha::new()),
             "mock-beta" => Arc::new(MockBeta::new()),
             other => {
-                return Err(NetdiskError::NotFound { path: format!("未知的 Provider：{other}") });
+                return Err(NetdiskError::NotFound {
+                    path: format!("未知的 Provider：{other}"),
+                });
             }
         };
         Ok(Arc::new(Self { backend }))
@@ -84,21 +89,40 @@ impl NetdiskClient {
     }
 
     /// 列目录。
-    pub fn list(&self, session: &Arc<Session>, path: &RemotePath, options: ListOptions) -> Result<Page, NetdiskError> {
+    pub fn list(
+        &self,
+        session: &Arc<Session>,
+        path: &RemotePath,
+        options: ListOptions,
+    ) -> Result<Page, NetdiskError> {
         let path = normalize(path)?;
         self.backend.list(&session.context, &path, &options)
     }
 
     /// 下载到本地路径（绝对或相对路径，由 Kotlin 侧决定）。
-    pub fn download(&self, session: &Arc<Session>, from: &RemotePath, to: String, options: TransferOpts) -> Result<TransferReport, NetdiskError> {
+    pub fn download(
+        &self,
+        session: &Arc<Session>,
+        from: &RemotePath,
+        to: String,
+        options: TransferOpts,
+    ) -> Result<TransferReport, NetdiskError> {
         let from = normalize(from)?;
-        self.backend.download(&session.context, &from, &PathBuf::from(to), &options)
+        self.backend
+            .download(&session.context, &from, &PathBuf::from(to), &options)
     }
 
     /// 从本地路径上传。
-    pub fn upload(&self, session: &Arc<Session>, from: String, to: &RemotePath, options: TransferOpts) -> Result<TransferReport, NetdiskError> {
+    pub fn upload(
+        &self,
+        session: &Arc<Session>,
+        from: String,
+        to: &RemotePath,
+        options: TransferOpts,
+    ) -> Result<TransferReport, NetdiskError> {
         let to = normalize(to)?;
-        self.backend.upload(&session.context, &PathBuf::from(from), &to, &options)
+        self.backend
+            .upload(&session.context, &PathBuf::from(from), &to, &options)
     }
 
     /// 删除。
@@ -108,7 +132,12 @@ impl NetdiskClient {
     }
 
     /// 重命名 / 移动。
-    pub fn rename(&self, session: &Arc<Session>, from: &RemotePath, to: &RemotePath) -> Result<(), NetdiskError> {
+    pub fn rename(
+        &self,
+        session: &Arc<Session>,
+        from: &RemotePath,
+        to: &RemotePath,
+    ) -> Result<(), NetdiskError> {
         let from = normalize(from)?;
         let to = normalize(to)?;
         self.backend.rename(&session.context, &from, &to)
@@ -126,19 +155,35 @@ impl NetdiskClient {
     }
 
     /// 取单个条目详情（下载前查大小、重命名后确认都靠它）。
-    pub fn stat(&self, session: &Arc<Session>, path: &RemotePath) -> Result<RemoteFile, NetdiskError> {
+    pub fn stat(
+        &self,
+        session: &Arc<Session>,
+        path: &RemotePath,
+    ) -> Result<RemoteFile, NetdiskError> {
         let path = normalize(path)?;
         let parent = path.parent();
-        let options = ListOptions { page_size: 0, cursor: None };
+        let options = ListOptions {
+            page_size: 0,
+            cursor: None,
+        };
         let mut cursor: Option<String> = None;
         let name = path.name().to_string();
         loop {
-            let page = self.backend.list(&session.context, &parent, &ListOptions { page_size: options.page_size, cursor: cursor.clone() })?;
+            let page = self.backend.list(
+                &session.context,
+                &parent,
+                &ListOptions {
+                    page_size: options.page_size,
+                    cursor: cursor.clone(),
+                },
+            )?;
             if let Some(entry) = page.entries.into_iter().find(|entry| entry.name == name) {
                 return Ok(entry);
             }
             if !page.has_more {
-                return Err(NetdiskError::NotFound { path: path.value.clone() });
+                return Err(NetdiskError::NotFound {
+                    path: path.value.clone(),
+                });
             }
             cursor = page.next_cursor;
         }
@@ -171,13 +216,20 @@ mod tests {
     fn hand_built_remote_path_is_normalized_at_the_boundary() {
         let (client, session) = alpha_session();
         // 直接构造 record，绕过 RemotePath::parse 的校验
-        let evil = RemotePath { value: "/documents/../readme.md".to_string() };
+        let evil = RemotePath {
+            value: "/documents/../readme.md".to_string(),
+        };
         match client.stat(&session, &evil) {
             Ok(_) => panic!("带 .. 的路径必须在边界被拒绝"),
-            Err(err) => assert!(matches!(err, NetdiskError::InvalidArgument { .. }), "实际 {err:?}"),
+            Err(err) => assert!(
+                matches!(err, NetdiskError::InvalidArgument { .. }),
+                "实际 {err:?}"
+            ),
         }
         // 重复斜杠会被规范化，而不是被当成一个不存在的名字
-        let messy = RemotePath { value: "//documents//report.txt".to_string() };
+        let messy = RemotePath {
+            value: "//documents//report.txt".to_string(),
+        };
         let entry = client.stat(&session, &messy).unwrap();
         assert_eq!(entry.name, "report.txt");
         assert_eq!(entry.path.value, "/documents/report.txt");
@@ -185,19 +237,26 @@ mod tests {
 
     #[test]
     fn provider_ids_are_stable() {
-        assert_eq!(provider_ids(), vec!["mock-alpha".to_string(), "mock-beta".to_string()]);
+        assert_eq!(
+            provider_ids(),
+            vec!["mock-alpha".to_string(), "mock-beta".to_string()]
+        );
     }
 
     #[test]
     fn stat_walks_pages_until_found() {
         // Alpha 默认页长 2，根目录有 4 项，stat 必须翻页才能找到 readme.md。
         let (client, session) = alpha_session();
-        let entry = client.stat(&session, &RemotePath::parse("/readme.md").unwrap()).unwrap();
+        let entry = client
+            .stat(&session, &RemotePath::parse("/readme.md").unwrap())
+            .unwrap();
         assert_eq!(entry.name, "readme.md");
         assert!(!entry.is_dir);
         assert_eq!(entry.size, 12);
 
-        let dir = client.stat(&session, &RemotePath::parse("/documents").unwrap()).unwrap();
+        let dir = client
+            .stat(&session, &RemotePath::parse("/documents").unwrap())
+            .unwrap();
         assert!(dir.is_dir);
 
         match client.stat(&session, &RemotePath::parse("/nope.txt").unwrap()) {
@@ -217,7 +276,13 @@ mod tests {
             Err(err) => err,
         };
         let text = err.to_string();
-        assert!(matches!(err, NetdiskError::AuthFailed { .. }), "实际 {err:?}");
-        assert!(!text.contains("totally-wrong"), "错误文案不得回显用户输入的密码：{text}");
+        assert!(
+            matches!(err, NetdiskError::AuthFailed { .. }),
+            "实际 {err:?}"
+        );
+        assert!(
+            !text.contains("totally-wrong"),
+            "错误文案不得回显用户输入的密码：{text}"
+        );
     }
 }

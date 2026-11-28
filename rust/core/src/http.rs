@@ -52,7 +52,9 @@ impl HttpRequest {
 
     /// 请求体的 UTF-8 文本；非 UTF-8 或没有 body 时返回 None。
     pub fn body_text(&self) -> Option<&str> {
-        self.body.as_deref().and_then(|bytes| std::str::from_utf8(bytes).ok())
+        self.body
+            .as_deref()
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
     }
 }
 
@@ -66,12 +68,18 @@ pub struct HttpResponse {
 impl HttpResponse {
     /// 构造一个 200 响应。
     pub fn ok(body: impl Into<Vec<u8>>) -> Self {
-        Self { status: 200, body: body.into() }
+        Self {
+            status: 200,
+            body: body.into(),
+        }
     }
 
     /// 构造一个指定状态码的响应。
     pub fn with_status(status: u16, body: impl Into<Vec<u8>>) -> Self {
-        Self { status, body: body.into() }
+        Self {
+            status,
+            body: body.into(),
+        }
     }
 
     /// 响应体的 UTF-8 文本；非 UTF-8 时按有损替换。
@@ -99,7 +107,10 @@ pub struct RecordingTransport {
 impl RecordingTransport {
     /// 按顺序给出响应。
     pub fn new(responses: Vec<HttpResponse>) -> Self {
-        Self { responses: Mutex::new(responses), recorded: Mutex::new(Vec::new()) }
+        Self {
+            responses: Mutex::new(responses),
+            recorded: Mutex::new(Vec::new()),
+        }
     }
 
     /// 便捷构造：只有一个成功响应。
@@ -120,7 +131,10 @@ impl RecordingTransport {
 
 impl HttpTransport for RecordingTransport {
     fn execute(&self, request: &HttpRequest) -> Result<HttpResponse, NetdiskError> {
-        self.recorded.lock().expect("transport 锁被毒化").push(request.clone());
+        self.recorded
+            .lock()
+            .expect("transport 锁被毒化")
+            .push(request.clone());
         let mut responses = self.responses.lock().expect("transport 锁被毒化");
         if responses.is_empty() {
             return Err(NetdiskError::Network {
@@ -138,13 +152,17 @@ pub struct FailingTransport {
 
 impl FailingTransport {
     pub fn new(detail: impl Into<String>) -> Self {
-        Self { detail: detail.into() }
+        Self {
+            detail: detail.into(),
+        }
     }
 }
 
 impl HttpTransport for FailingTransport {
     fn execute(&self, _request: &HttpRequest) -> Result<HttpResponse, NetdiskError> {
-        Err(NetdiskError::Network { detail: self.detail.clone() })
+        Err(NetdiskError::Network {
+            detail: self.detail.clone(),
+        })
     }
 }
 
@@ -194,10 +212,19 @@ mod tests {
             headers: Vec::new(),
             body: Some(b"{}".to_vec()),
         };
-        assert_eq!(transport.execute(&request).expect("第一次应成功").text(), "first");
-        assert_eq!(transport.execute(&request).expect("第二次应成功").status, 500);
+        assert_eq!(
+            transport.execute(&request).expect("第一次应成功").text(),
+            "first"
+        );
+        assert_eq!(
+            transport.execute(&request).expect("第二次应成功").status,
+            500
+        );
         assert_eq!(transport.request_count(), 2);
-        assert!(transport.execute(&request).is_err(), "预设响应用完后必须报网络错误");
+        assert!(
+            transport.execute(&request).is_err(),
+            "预设响应用完后必须报网络错误"
+        );
         assert_eq!(transport.recorded()[0].url, "https://example.test/a");
     }
 

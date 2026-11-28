@@ -41,7 +41,10 @@ impl Json {
     /// 按 key 取对象成员。
     pub fn get(&self, key: &str) -> Option<&Json> {
         match self {
-            Self::Object(fields) => fields.iter().find(|(name, _)| name == key).map(|(_, value)| value),
+            Self::Object(fields) => fields
+                .iter()
+                .find(|(name, _)| name == key)
+                .map(|(_, value)| value),
             _ => None,
         }
     }
@@ -83,7 +86,6 @@ impl Json {
         matches!(self, Self::Null)
     }
 }
-
 
 /// 把字符串转成带引号的 JSON 字面量（含必要转义）。
 ///
@@ -148,7 +150,10 @@ struct Parser {
 
 impl Parser {
     fn error(&self, reason: &'static str) -> JsonError {
-        JsonError { offset: self.pos, reason }
+        JsonError {
+            offset: self.pos,
+            reason,
+        }
     }
 
     fn peek(&self, bytes: &[u8]) -> Option<u8> {
@@ -253,7 +258,9 @@ impl Parser {
             match self.bump(bytes) {
                 Some(b'"') => return Ok(out),
                 Some(b'\\') => {
-                    let escape = self.bump(bytes).ok_or_else(|| self.error("转义序列不完整"))?;
+                    let escape = self
+                        .bump(bytes)
+                        .ok_or_else(|| self.error("转义序列不完整"))?;
                     match escape {
                         b'"' => out.push('"'),
                         b'\\' => out.push('\\'),
@@ -266,7 +273,8 @@ impl Parser {
                         b'u' => {
                             let first = self.parse_hex4(bytes)?;
                             if (0xD800..0xDC00).contains(&first) {
-                                if self.bump(bytes) != Some(b'\\') || self.bump(bytes) != Some(b'u') {
+                                if self.bump(bytes) != Some(b'\\') || self.bump(bytes) != Some(b'u')
+                                {
                                     return Err(self.error("代理对不完整"));
                                 }
                                 let second = self.parse_hex4(bytes)?;
@@ -274,11 +282,15 @@ impl Parser {
                                     return Err(self.error("代理对低位非法"));
                                 }
                                 let code = 0x1_0000 + ((first - 0xD800) << 10) + (second - 0xDC00);
-                                out.push(char::from_u32(code).ok_or_else(|| self.error("码点非法"))?);
+                                out.push(
+                                    char::from_u32(code).ok_or_else(|| self.error("码点非法"))?,
+                                );
                             } else if (0xDC00..0xE000).contains(&first) {
                                 return Err(self.error("出现孤立的低位代理"));
                             } else {
-                                out.push(char::from_u32(first).ok_or_else(|| self.error("码点非法"))?);
+                                out.push(
+                                    char::from_u32(first).ok_or_else(|| self.error("码点非法"))?,
+                                );
                             }
                         }
                         _ => return Err(self.error("未知转义字符")),
@@ -287,13 +299,20 @@ impl Parser {
                 Some(byte) if byte < 0x80 => out.push(byte as char),
                 Some(byte) => {
                     let start = self.pos - 1;
-                    let width = if byte >= 0xF0 { 4 } else if byte >= 0xE0 { 3 } else { 2 };
+                    let width = if byte >= 0xF0 {
+                        4
+                    } else if byte >= 0xE0 {
+                        3
+                    } else {
+                        2
+                    };
                     let end = start + width;
                     if end > bytes.len() {
                         return Err(self.error("UTF-8 序列被截断"));
                     }
                     let chunk = &bytes[start..end];
-                    let text = std::str::from_utf8(chunk).map_err(|_| self.error("UTF-8 序列非法"))?;
+                    let text =
+                        std::str::from_utf8(chunk).map_err(|_| self.error("UTF-8 序列非法"))?;
                     out.push_str(text);
                     self.pos = end;
                 }
@@ -340,8 +359,11 @@ impl Parser {
                 self.pos += 1;
             }
         }
-        let text = std::str::from_utf8(&bytes[start..self.pos]).map_err(|_| self.error("数字非法"))?;
-        text.parse::<f64>().map(Json::Number).map_err(|_| self.error("数字非法"))
+        let text =
+            std::str::from_utf8(&bytes[start..self.pos]).map_err(|_| self.error("数字非法"))?;
+        text.parse::<f64>()
+            .map(Json::Number)
+            .map_err(|_| self.error("数字非法"))
     }
 }
 
@@ -362,16 +384,26 @@ mod tests {
     fn parses_nested_objects_arrays_and_literals() {
         let text = r#"{"sandboxes":[{"sandboxId":1,"isDefault":true},{"sandboxId":2,"isDefault":false}],"total":null}"#;
         let value = parse(text).expect("应解析成功");
-        let sandboxes = value.get("sandboxes").and_then(Json::as_array).expect("sandboxes 应是数组");
+        let sandboxes = value
+            .get("sandboxes")
+            .and_then(Json::as_array)
+            .expect("sandboxes 应是数组");
         assert_eq!(sandboxes.len(), 2);
-        assert_eq!(sandboxes[0].get("sandboxId").and_then(Json::as_i64), Some(1));
-        assert_eq!(sandboxes[0].get("isDefault").and_then(Json::as_bool), Some(true));
+        assert_eq!(
+            sandboxes[0].get("sandboxId").and_then(Json::as_i64),
+            Some(1)
+        );
+        assert_eq!(
+            sandboxes[0].get("isDefault").and_then(Json::as_bool),
+            Some(true)
+        );
         assert!(value.get("total").expect("total 存在").is_null());
     }
 
     #[test]
     fn decodes_escapes_and_surrogate_pairs() {
-        let value = parse(r#"{"a":"line\nbreak","b":"\u4e2d\u6587","c":"\ud83d\ude00"}"#).expect("应解析成功");
+        let value = parse(r#"{"a":"line\nbreak","b":"\u4e2d\u6587","c":"\ud83d\ude00"}"#)
+            .expect("应解析成功");
         assert_eq!(value.get("a").and_then(Json::as_str), Some("line\nbreak"));
         assert_eq!(value.get("b").and_then(Json::as_str), Some("中文"));
         assert_eq!(value.get("c").and_then(Json::as_str), Some("😀"));
@@ -380,7 +412,10 @@ mod tests {
     #[test]
     fn keeps_raw_utf8_untouched() {
         let value = parse(r#"{"note":"坚果云 readme"}"#).expect("应解析成功");
-        assert_eq!(value.get("note").and_then(Json::as_str), Some("坚果云 readme"));
+        assert_eq!(
+            value.get("note").and_then(Json::as_str),
+            Some("坚果云 readme")
+        );
     }
 
     #[test]
@@ -395,7 +430,14 @@ mod tests {
 
     #[test]
     fn rejects_malformed_documents() {
-        let broken = ["", "{", "{\"a\":}", "[1,]", "{\"a\":1}trailing", "{\"a\":1 \"b\":2}"];
+        let broken = [
+            "",
+            "{",
+            "{\"a\":}",
+            "[1,]",
+            "{\"a\":1}trailing",
+            "{\"a\":1 \"b\":2}",
+        ];
         for text in broken {
             assert!(parse(text).is_err(), "应拒绝：{text}");
         }
@@ -406,6 +448,9 @@ mod tests {
         // 尾随逗号不是合法 JSON；输入里带一个明确像凭据的值，用来确认错误不回显它。
         let err = parse("{\"token\":\"secret-value\",}").expect_err("应失败");
         let rendered = err.to_string();
-        assert!(!rendered.contains("secret-value"), "错误消息不能回显载荷：{rendered}");
+        assert!(
+            !rendered.contains("secret-value"),
+            "错误消息不能回显载荷：{rendered}"
+        );
     }
 }

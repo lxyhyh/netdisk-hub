@@ -33,9 +33,14 @@ impl RemotePath {
     /// - 拒绝 `\0` 与控制字符。
     pub fn parse(raw: &str) -> Result<Self, crate::error::NetdiskError> {
         if raw.is_empty() {
-            return Ok(Self { value: Self::ROOT.to_string() });
+            return Ok(Self {
+                value: Self::ROOT.to_string(),
+            });
         }
-        if raw.chars().any(|c| c == '\0' || (c.is_control() && c != '\t')) {
+        if raw
+            .chars()
+            .any(|c| c == '\0' || (c.is_control() && c != '\t'))
+        {
             return Err(crate::error::NetdiskError::invalid_argument(
                 "路径中包含控制字符",
             ));
@@ -53,16 +58,24 @@ impl RemotePath {
             segments.push(segment);
         }
         if segments.is_empty() {
-            return Ok(Self { value: Self::ROOT.to_string() });
+            return Ok(Self {
+                value: Self::ROOT.to_string(),
+            });
         }
-        Ok(Self { value: format!("/{}", segments.join("/")) })
+        Ok(Self {
+            value: format!("/{}", segments.join("/")),
+        })
     }
 
     /// 父目录。根目录的父目录仍是根目录。
     pub fn parent(&self) -> Self {
         match self.value.rfind('/') {
-            Some(0) | None => Self { value: Self::ROOT.to_string() },
-            Some(idx) => Self { value: self.value[..idx].to_string() },
+            Some(0) | None => Self {
+                value: Self::ROOT.to_string(),
+            },
+            Some(idx) => Self {
+                value: self.value[..idx].to_string(),
+            },
         }
     }
 
@@ -82,9 +95,13 @@ impl RemotePath {
     /// 拼接子路径。
     pub fn join(&self, child: &str) -> Self {
         if self.is_root() {
-            Self { value: format!("/{child}") }
+            Self {
+                value: format!("/{child}"),
+            }
         } else {
-            Self { value: format!("{}/{child}", self.value) }
+            Self {
+                value: format!("{}/{child}", self.value),
+            }
         }
     }
 }

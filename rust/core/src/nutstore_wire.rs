@@ -95,9 +95,23 @@ impl LoginRequest {
     /// 该方法即 Base64（utils/y.java:124-126）。
     pub fn body(&self) -> String {
         let mut out = String::from("{");
-        push_field(&mut out, "userName", &base64::encode_str(&self.account), false);
-        push_field(&mut out, "password", &base64::encode_str(&self.password), true);
-        if let Some(code) = self.two_factor_passcode.as_deref().filter(|v| !v.is_empty()) {
+        push_field(
+            &mut out,
+            "userName",
+            &base64::encode_str(&self.account),
+            false,
+        );
+        push_field(
+            &mut out,
+            "password",
+            &base64::encode_str(&self.password),
+            true,
+        );
+        if let Some(code) = self
+            .two_factor_passcode
+            .as_deref()
+            .filter(|v| !v.is_empty())
+        {
             // 客户端只在非空时才写这个字段。
             push_field(&mut out, "tfPasscode", code, true);
         }
@@ -106,7 +120,12 @@ impl LoginRequest {
         push_field(&mut out, "custom_ticket", &ticket.custom_ticket, true);
         push_raw(&mut out, "exp", &ticket.exp.to_string(), true);
         push_field(&mut out, "sig", &ticket.sig, true);
-        push_raw(&mut out, "reusable", if ticket.reusable { "true" } else { "false" }, true);
+        push_raw(
+            &mut out,
+            "reusable",
+            if ticket.reusable { "true" } else { "false" },
+            true,
+        );
         push_field(&mut out, "ticket", &ticket.ticket, true);
         push_field(&mut out, "randstr", &ticket.randstr, true);
         out.push('}');
@@ -123,7 +142,10 @@ impl LoginRequest {
             method: HttpMethod::Post,
             url: format!("https://{host}{PATH_LOGIN}"),
             headers: vec![
-                ("Content-Type".to_string(), "application/json; charset=UTF-8".to_string()),
+                (
+                    "Content-Type".to_string(),
+                    "application/json; charset=UTF-8".to_string(),
+                ),
                 ("User-Agent".to_string(), user_agent.to_string()),
                 ("Accept-Language".to_string(), accept_language.to_string()),
             ],
@@ -160,7 +182,12 @@ pub fn user_agent(os_release: &str, device_model: &str, app_version: &str) -> St
 /// userName 明文。证据：HttpConfig.getAuthorization 的 String.format("%s-%s:%s", ...)，
 /// 前两个实参走 utils.y.H（Base64），第三个直接拼。
 pub fn authorization(token: &str, uid: &str, user_name: &str) -> String {
-    format!("{}-{}:{}", base64::encode_str(token), base64::encode_str(uid), user_name)
+    format!(
+        "{}-{}:{}",
+        base64::encode_str(token),
+        base64::encode_str(uid),
+        user_name
+    )
 }
 
 /// 解析登录响应。
@@ -175,7 +202,10 @@ pub fn parse_login_response(status: u16, body: &[u8]) -> Result<LoginResponse, N
     let parsed = json::parse(&text).map_err(|err| NetdiskError::Internal {
         detail: format!("登录响应不是合法 JSON：{err}"),
     })?;
-    let token = parsed.get("token").and_then(|v| v.as_str()).unwrap_or_default();
+    let token = parsed
+        .get("token")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
     if token.is_empty() {
         return Err(NetdiskError::Internal {
             detail: "登录响应缺少 token".to_string(),
@@ -183,8 +213,16 @@ pub fn parse_login_response(status: u16, body: &[u8]) -> Result<LoginResponse, N
     }
     Ok(LoginResponse {
         token: token.to_string(),
-        user_name: parsed.get("userName").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
-        uid: parsed.get("uid").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
+        user_name: parsed
+            .get("userName")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string(),
+        uid: parsed
+            .get("uid")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string(),
     })
 }
 
@@ -221,7 +259,9 @@ fn map_error_response(status: u16, text: &str) -> NetdiskError {
         // 统一错误模型里 RateLimited 只带 retry_after_ms、不带文本字段
         // （见 rust/core/src/error.rs，改动它会破坏既有 UniFFI 契约），
         // 所以这里不传 detail；服务端给的重试间隔静态证据里没有，填 0 表示未知。
-        "BlockedTemporarily" | "TrafficRateExhausted" => NetdiskError::RateLimited { retry_after_ms: 0 },
+        "BlockedTemporarily" | "TrafficRateExhausted" => {
+            NetdiskError::RateLimited { retry_after_ms: 0 }
+        }
         "DisabledByTeamAdmin" => NetdiskError::AuthFailed {
             detail: describe(code, detail, "账号被团队管理员禁用"),
         },
@@ -254,8 +294,14 @@ mod tests {
         // 虚构账号；断言 Base64("alpha-pass-123") 与 Base64("alpha@example.test")。
         let request = LoginRequest::password_only("alpha@example.test", "alpha-pass-123");
         let body = request.body();
-        assert!(body.contains("\"userName\":\"YWxwaGFAZXhhbXBsZS50ZXN0\""), "{body}");
-        assert!(body.contains("\"password\":\"YWxwaGEtcGFzcy0xMjM=\""), "{body}");
+        assert!(
+            body.contains("\"userName\":\"YWxwaGFAZXhhbXBsZS50ZXN0\""),
+            "{body}"
+        );
+        assert!(
+            body.contains("\"password\":\"YWxwaGEtcGFzcy0xMjM=\""),
+            "{body}"
+        );
     }
 
     #[test]
@@ -270,7 +316,14 @@ mod tests {
     fn body_always_carries_captcha_fields_even_without_ticket() {
         let request = LoginRequest::password_only("u", "p");
         let body = request.body();
-        for key in ["custom_ticket", "exp", "sig", "reusable", "ticket", "randstr"] {
+        for key in [
+            "custom_ticket",
+            "exp",
+            "sig",
+            "reusable",
+            "ticket",
+            "randstr",
+        ] {
             assert!(body.contains(key), "缺少字段 {key}：{body}");
         }
         assert!(body.contains("\"exp\":0"));
@@ -283,8 +336,14 @@ mod tests {
         let http = request.to_http(DEFAULT_HOST, &user_agent("14", "Pixel", "4.26.5"), "zh_CN");
         assert_eq!(http.method, HttpMethod::Post);
         assert_eq!(http.url, "https://app.jianguoyun.com/mcmd/loginV2");
-        assert_eq!(http.header("content-type"), Some("application/json; charset=UTF-8"));
-        assert_eq!(http.header("User-Agent"), Some("NutstoreApp-Android-14-Pixel-4.26.5"));
+        assert_eq!(
+            http.header("content-type"),
+            Some("application/json; charset=UTF-8")
+        );
+        assert_eq!(
+            http.header("User-Agent"),
+            Some("NutstoreApp-Android-14-Pixel-4.26.5")
+        );
     }
 
     #[test]
@@ -312,7 +371,8 @@ mod tests {
 
     #[test]
     fn maps_authentication_failure() {
-        let body = br#"{"errorCode":"AuthenticationFailed","detailMsg":"bad password","payload":null}"#;
+        let body =
+            br#"{"errorCode":"AuthenticationFailed","detailMsg":"bad password","payload":null}"#;
         match parse_login_response(400, body) {
             Err(NetdiskError::AuthFailed { detail }) => {
                 assert!(detail.contains("AuthenticationFailed"), "{detail}");

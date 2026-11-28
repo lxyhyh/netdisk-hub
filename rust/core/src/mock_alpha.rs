@@ -9,7 +9,9 @@ use std::sync::Mutex;
 
 use crate::error::NetdiskError;
 use crate::mock_common::MockFs;
-use crate::model::{AuthInput, ListOptions, Page, ProviderInfo, Quota, RemotePath, TransferOpts, TransferReport};
+use crate::model::{
+    AuthInput, ListOptions, Page, ProviderInfo, Quota, RemotePath, TransferOpts, TransferReport,
+};
 use crate::provider::{ProviderBackend, SessionContext};
 
 /// Alpha：三种认证全支持，默认页长 2。
@@ -25,11 +27,35 @@ impl MockAlpha {
         let root = RemotePath::parse("/").unwrap();
         fs.mkdir(&root.join("documents")).unwrap();
         fs.mkdir(&root.join("documents").join("archive")).unwrap();
-        fs.put_file(&RemotePath::parse("/readme.md").unwrap(), b"alpha readme".to_vec(), &TransferOpts::default()).unwrap();
-        fs.put_file(&RemotePath::parse("/notes.txt").unwrap(), b"alpha notes".to_vec(), &TransferOpts::default()).unwrap();
-        fs.put_file(&RemotePath::parse("/photo.png").unwrap(), b"alpha png".to_vec(), &TransferOpts::default()).unwrap();
-        fs.put_file(&RemotePath::parse("/documents/report.txt").unwrap(), b"alpha report".to_vec(), &TransferOpts::default()).unwrap();
-        Self { fs: Mutex::new(fs), sessions: Mutex::new(BTreeSet::new()), next_session: Mutex::new(1) }
+        fs.put_file(
+            &RemotePath::parse("/readme.md").unwrap(),
+            b"alpha readme".to_vec(),
+            &TransferOpts::default(),
+        )
+        .unwrap();
+        fs.put_file(
+            &RemotePath::parse("/notes.txt").unwrap(),
+            b"alpha notes".to_vec(),
+            &TransferOpts::default(),
+        )
+        .unwrap();
+        fs.put_file(
+            &RemotePath::parse("/photo.png").unwrap(),
+            b"alpha png".to_vec(),
+            &TransferOpts::default(),
+        )
+        .unwrap();
+        fs.put_file(
+            &RemotePath::parse("/documents/report.txt").unwrap(),
+            b"alpha report".to_vec(),
+            &TransferOpts::default(),
+        )
+        .unwrap();
+        Self {
+            fs: Mutex::new(fs),
+            sessions: Mutex::new(BTreeSet::new()),
+            next_session: Mutex::new(1),
+        }
     }
 
     fn issue_session(&self) -> SessionContext {
@@ -69,7 +95,11 @@ impl ProviderBackend for MockAlpha {
         ProviderInfo {
             id: "mock-alpha".to_string(),
             display_name: "Mock Alpha".to_string(),
-            auth_methods: vec!["password".to_string(), "sms_code".to_string(), "scan_code".to_string()],
+            auth_methods: vec![
+                "password".to_string(),
+                "sms_code".to_string(),
+                "scan_code".to_string(),
+            ],
             supports_cursor: true,
         }
     }
@@ -100,13 +130,24 @@ impl ProviderBackend for MockAlpha {
         }
     }
 
-    fn list(&self, session: &SessionContext, path: &RemotePath, options: &ListOptions) -> Result<Page, NetdiskError> {
+    fn list(
+        &self,
+        session: &SessionContext,
+        path: &RemotePath,
+        options: &ListOptions,
+    ) -> Result<Page, NetdiskError> {
         self.ensure_session(session)?;
         let _ = options;
         self.fs.lock().unwrap().list(path, options)
     }
 
-    fn download(&self, session: &SessionContext, from: &RemotePath, to: &Path, options: &TransferOpts) -> Result<TransferReport, NetdiskError> {
+    fn download(
+        &self,
+        session: &SessionContext,
+        from: &RemotePath,
+        to: &Path,
+        options: &TransferOpts,
+    ) -> Result<TransferReport, NetdiskError> {
         self.ensure_session(session)?;
         let data = self.fs.lock().unwrap().read_all(from)?;
         let total = data.len() as u64;
@@ -120,10 +161,19 @@ impl ProviderBackend for MockAlpha {
         .map_err(|err| NetdiskError::invalid_argument(format!("无法写入本地文件：{err}")))?;
         std::io::Write::write_all(&mut file, tail)
             .map_err(|err| NetdiskError::internal(format!("写本地文件失败：{err}")))?;
-        Ok(TransferReport { bytes: tail.len() as u64, resumed_from })
+        Ok(TransferReport {
+            bytes: tail.len() as u64,
+            resumed_from,
+        })
     }
 
-    fn upload(&self, session: &SessionContext, from: &Path, to: &RemotePath, options: &TransferOpts) -> Result<TransferReport, NetdiskError> {
+    fn upload(
+        &self,
+        session: &SessionContext,
+        from: &Path,
+        to: &RemotePath,
+        options: &TransferOpts,
+    ) -> Result<TransferReport, NetdiskError> {
         self.ensure_session(session)?;
         let data = std::fs::read(from)
             .map_err(|err| NetdiskError::invalid_argument(format!("无法读取本地文件：{err}")))?;
@@ -135,7 +185,12 @@ impl ProviderBackend for MockAlpha {
         self.fs.lock().unwrap().remove(path)
     }
 
-    fn rename(&self, session: &SessionContext, from: &RemotePath, to: &RemotePath) -> Result<(), NetdiskError> {
+    fn rename(
+        &self,
+        session: &SessionContext,
+        from: &RemotePath,
+        to: &RemotePath,
+    ) -> Result<(), NetdiskError> {
         self.ensure_session(session)?;
         self.fs.lock().unwrap().rename(from, to)
     }
@@ -154,17 +209,29 @@ impl ProviderBackend for MockAlpha {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::provider::{run_conformance, ConformanceFixture};
+    use crate::provider::{ConformanceFixture, run_conformance};
     use std::sync::Arc;
 
     #[test]
     fn satisfies_unified_contract() {
         let fixture = ConformanceFixture {
             backend: Arc::new(MockAlpha::new()),
-            password: AuthInput::Password { account: ACCOUNT.to_string(), password: PASSWORD.to_string() },
-            sms: AuthInput::SmsCode { phone: PHONE.to_string(), code: SMS_CODE.to_string(), request_id: Some("req-1".to_string()) },
-            scan: Some(AuthInput::ScanCode { ticket: SCAN_TICKET.to_string() }),
-            bad_password: AuthInput::Password { account: ACCOUNT.to_string(), password: "wrong-password".to_string() },
+            password: AuthInput::Password {
+                account: ACCOUNT.to_string(),
+                password: PASSWORD.to_string(),
+            },
+            sms: AuthInput::SmsCode {
+                phone: PHONE.to_string(),
+                code: SMS_CODE.to_string(),
+                request_id: Some("req-1".to_string()),
+            },
+            scan: Some(AuthInput::ScanCode {
+                ticket: SCAN_TICKET.to_string(),
+            }),
+            bad_password: AuthInput::Password {
+                account: ACCOUNT.to_string(),
+                password: "wrong-password".to_string(),
+            },
             seed_dir: "documents",
         };
         run_conformance(&fixture);
@@ -174,19 +241,42 @@ mod tests {
     fn virtual_root_is_independent() {
         let backend = MockAlpha::new();
         let session = backend
-            .connect(&AuthInput::Password { account: ACCOUNT.to_string(), password: PASSWORD.to_string() })
+            .connect(&AuthInput::Password {
+                account: ACCOUNT.to_string(),
+                password: PASSWORD.to_string(),
+            })
             .unwrap();
         let root = RemotePath::parse("/").unwrap();
-        let page = backend.list(&session, &root, &ListOptions { page_size: 64, cursor: None }).unwrap();
-        let names: Vec<&str> = page.entries.iter().map(|entry| entry.name.as_str()).collect();
-        assert_eq!(names, vec!["documents", "notes.txt", "photo.png", "readme.md"]);
+        let page = backend
+            .list(
+                &session,
+                &root,
+                &ListOptions {
+                    page_size: 64,
+                    cursor: None,
+                },
+            )
+            .unwrap();
+        let names: Vec<&str> = page
+            .entries
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            vec!["documents", "notes.txt", "photo.png", "readme.md"]
+        );
     }
 
     #[test]
     fn rejects_foreign_session() {
         let backend = MockAlpha::new();
         let err = backend
-            .list(&SessionContext::new("forged"), &RemotePath::parse("/").unwrap(), &ListOptions::default())
+            .list(
+                &SessionContext::new("forged"),
+                &RemotePath::parse("/").unwrap(),
+                &ListOptions::default(),
+            )
             .unwrap_err();
         assert!(matches!(err, NetdiskError::InvalidSession { .. }));
     }

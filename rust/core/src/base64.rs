@@ -64,7 +64,11 @@ mod tests {
     fn output_length_is_always_a_multiple_of_four() {
         for width in 0..16usize {
             let payload = vec![0x41u8; width];
-            assert_eq!(encode(&payload).len() % 4, 0, "宽度 {width} 的编码长度应是 4 的倍数");
+            assert_eq!(
+                encode(&payload).len() % 4,
+                0,
+                "宽度 {width} 的编码长度应是 4 的倍数"
+            );
         }
     }
 }
