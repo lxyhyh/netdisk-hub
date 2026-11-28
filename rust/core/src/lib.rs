@@ -18,6 +18,7 @@ pub mod mock_alpha;
 pub mod mock_beta;
 pub mod mock_common;
 pub mod model;
+pub mod nutstore_wire;
 pub mod provider;
 
 /// CI 构建探针：被 `scripts/verify-apk-native-libs.py` 与 `rust.yml` 用于确认

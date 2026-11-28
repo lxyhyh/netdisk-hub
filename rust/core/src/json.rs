@@ -84,6 +84,51 @@ impl Json {
     }
 }
 
+
+/// 把字符串转成带引号的 JSON 字面量（含必要转义）。
+///
+/// 供在没有序列化库的情况下拼装请求体用：只转义 JSON 规定必须转义的字符，
+/// 其余字符（含 UTF-8 正文）原样保留。
+pub fn escape_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+#[cfg(test)]
+mod escape_tests {
+    use super::escape_string;
+
+    #[test]
+    fn escapes_only_what_json_requires() {
+        assert_eq!(escape_string("plain"), "\"plain\"");
+        assert_eq!(escape_string("a\"b"), "\"a\\\"b\"");
+        assert_eq!(escape_string("a\\b"), "\"a\\\\b\"");
+        assert_eq!(escape_string("a\nb"), "\"a\\nb\"");
+        assert_eq!(escape_string("中"), "\"中\"");
+    }
+
+    #[test]
+    fn escape_results_round_trip_through_the_parser() {
+        let original = "line1\nline2\t\"quoted\" 反斜杠\\ 中文";
+        let escaped = escape_string(original);
+        let parsed = super::parse(&escaped).expect("转义结果必须是合法 JSON");
+        assert_eq!(parsed.as_str(), Some(original));
+    }
+}
+
 /// 解析一个完整的 JSON 文档。
 pub fn parse(text: &str) -> Result<Json, JsonError> {
     let bytes = text.as_bytes();
