@@ -85,26 +85,41 @@ jobs:
           test -s /tmp/tool-compat/lcov.info
           echo "lcov lines: $(grep -c "^SF:" /tmp/tool-compat/lcov.info)"
 
-      - name: cargo-crap with real coverage (gate fail above 6)
+      - name: cargo-crap with real coverage and --fail-above gate
         working-directory: rust
         run: |
           set -uo pipefail
+          # 逐函数 JSON 报告（含 crap / cyclomatic / coverage），作为产物与后面的判定输入。
           cargo crap --workspace --lcov /tmp/tool-compat/lcov.info \
-            --threshold 6 --min 6 --all-rows --format markdown \
+            --threshold 6 --all-rows --format json \
+            --output /tmp/tool-compat/crap-lcov.json
+          JSON_RC=$?
+          test "$JSON_RC" -eq 0 -o "$JSON_RC" -eq 1 \
+            || { echo "::error::cargo-crap json report broke (exit $JSON_RC)"; exit 1; }
+
+          # 门禁语义：--fail-above 在有函数超阈值时必须返回非零。
+          # 本步骤接受 0 与 1 两种退出码，因为产品代码当下是否超标是 T-104 的输入；
+          # 这里要证明的是「工具能当门禁用」，由下一步拿报告与退出码互校。
+          set +e
+          cargo crap --workspace --lcov /tmp/tool-compat/lcov.info \
+            --threshold 6 --fail-above --format markdown \
             --output /tmp/tool-compat/crap-markdown.md
           RC=$?
-          echo "cargo-crap (lcov, threshold 6) exit=$RC" | tee /tmp/tool-compat/crap-lcov.exit
-          cargo crap --workspace --lcov /tmp/tool-compat/lcov.info \
-            --threshold 6 --summary --format json \
-            --output /tmp/tool-compat/crap-lcov.json || true
-          # 本步骤只记录退出码与报告；是否有函数超阈值由下一步显式判定，
-          # 这样失败原因能区分“工具不能跑”与“代码 CRAP 超标”。
-          test "$RC" -eq 0 -o "$RC" -eq 1 || { echo "::error::cargo-crap with lcov broke (exit $RC)"; exit 1; }
+          set -e
+          echo "cargo-crap (lcov, --fail-above, threshold 6) exit=$RC" | tee /tmp/tool-compat/crap-lcov.exit
+          test "$RC" -eq 0 -o "$RC" -eq 1 \
+            || { echo "::error::cargo-crap with lcov broke (exit $RC)"; exit 1; }
 
-      - name: Check CRAP threshold report
+      - name: Assert CRAP gate semantics against the report
         run: |
           set -euo pipefail
-          python3 scripts/tool-compat/check_crap_json.py /tmp/tool-compat/crap-lcov.json --threshold 6
+          # 交叉校验：报告里有 N 个函数超阈值时 --fail-above 必须非零，反之必须为 0。
+          # 校验不过说明工具的 --fail-above 与报告不一致，不能当门禁用。
+          python3 scripts/tool-compat/assert_crap_gate.py \
+            --json /tmp/tool-compat/crap-lcov.json \
+            --exit-file /tmp/tool-compat/crap-lcov.exit \
+            --threshold 6 \
+            --report /tmp/tool-compat/crap-over-threshold.md
 
       - name: cargo-mutants (single file, verify tool runs)
         working-directory: rust
