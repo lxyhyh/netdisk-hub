@@ -10,7 +10,10 @@
 //! `netdiskhub_probe` 与 `probe_magic` 是 CI 构建检查依赖的探针，**不要改名或删除**。
 
 pub mod error;
+pub mod base64;
 pub mod ffi;
+pub mod http;
+pub mod json;
 pub mod mock_alpha;
 pub mod mock_beta;
 pub mod mock_common;
