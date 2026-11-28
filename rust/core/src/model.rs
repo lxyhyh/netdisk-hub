@@ -107,18 +107,12 @@ pub struct RemoteFile {
 }
 
 /// 列目录参数。
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
 pub struct ListOptions {
     /// 单页最多返回多少条。0 表示使用 Provider 默认值。
     pub page_size: u32,
     /// 上一页返回的游标；首页传 None。
     pub cursor: Option<String>,
-}
-
-impl Default for ListOptions {
-    fn default() -> Self {
-        Self { page_size: 0, cursor: None }
-    }
 }
 
 /// 一页目录内容。
@@ -144,18 +138,12 @@ pub struct Quota {
 }
 
 /// 传输参数。
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
 pub struct TransferOpts {
     /// 是否启用覆盖。false 时目标已存在返回 [`crate::error::NetdiskError::AlreadyExists`]。
     pub overwrite: bool,
     /// 断点续传起点（字节）。0 表示从头开始；MockProvider 会如实按此跳过前缀。
     pub resume_from: u64,
-}
-
-impl Default for TransferOpts {
-    fn default() -> Self {
-        Self { overwrite: false, resume_from: 0 }
-    }
 }
 
 /// 传输结果。

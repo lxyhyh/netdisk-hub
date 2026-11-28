@@ -99,31 +99,33 @@ impl MockFs {
             if path == &dir.value {
                 continue;
             }
-            if let Some(name) = path.strip_prefix(&prefix) {
-                if !name.is_empty() && !name.contains('/') {
-                    out.push(RemoteFile {
-                        name: name.to_string(),
-                        path: RemotePath { value: path.clone() },
-                        is_dir: true,
-                        size: 0,
-                        modified_ms: None,
-                        id: None,
-                    });
-                }
+            if let Some(name) = path.strip_prefix(&prefix)
+                && !name.is_empty()
+                && !name.contains('/')
+            {
+                out.push(RemoteFile {
+                    name: name.to_string(),
+                    path: RemotePath { value: path.clone() },
+                    is_dir: true,
+                    size: 0,
+                    modified_ms: None,
+                    id: None,
+                });
             }
         }
         for (path, entry) in &self.files {
-            if let Some(name) = path.strip_prefix(&prefix) {
-                if !name.is_empty() && !name.contains('/') {
-                    out.push(RemoteFile {
-                        name: name.to_string(),
-                        path: RemotePath { value: path.clone() },
-                        is_dir: false,
-                        size: entry.data.len() as u64,
-                        modified_ms: Some(entry.modified_ms),
-                        id: Some(entry.id.clone()),
-                    });
-                }
+            if let Some(name) = path.strip_prefix(&prefix)
+                && !name.is_empty()
+                && !name.contains('/')
+            {
+                out.push(RemoteFile {
+                    name: name.to_string(),
+                    path: RemotePath { value: path.clone() },
+                    is_dir: false,
+                    size: entry.data.len() as u64,
+                    modified_ms: Some(entry.modified_ms),
+                    id: Some(entry.id.clone()),
+                });
             }
         }
         out.sort_by(|a, b| a.name.cmp(&b.name));

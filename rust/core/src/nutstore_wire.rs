@@ -146,11 +146,7 @@ fn push_raw(out: &mut String, key: &str, raw_value: &str, comma: bool) {
     out.push('"');
     out.push_str(key);
     out.push_str("\":");
-    if raw_value.starts_with('"') {
-        out.push_str(raw_value);
-    } else {
-        out.push_str(raw_value);
-    }
+    out.push_str(raw_value);
 }
 
 /// 构造 User-Agent。
