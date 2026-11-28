@@ -72,8 +72,11 @@ jobs:
         run: |
           set -uo pipefail
           mkdir -p /tmp/tool-compat
+          # 同上：显式关掉 -e 才能采集真实退出码。
+          set +e
           cargo crap --workspace --summary --format json --output /tmp/tool-compat/crap-nocov.json
           RC=$?
+          set -e
           echo "cargo-crap (no lcov) exit=$RC" | tee /tmp/tool-compat/crap-nocov.exit
           test "$RC" -eq 0 || { echo "::error::cargo-crap without lcov failed"; exit "$RC"; }
 
@@ -124,7 +127,11 @@ jobs:
       - name: cargo-mutants (single file, verify tool runs)
         working-directory: rust
         run: |
+          # GitHub 默认 shell 是 bash -e；只写 set -uo 不会关掉 -e，
+          # 存活变异体会让 cargo-mutants 返回 2，被 -e 直接终止、RC 拿不到。
+          # 所以要显式 set +e 再采集退出码。
           set -uo pipefail
+          set +e
           cargo mutants -p netdiskhub-core --file core/src/error.rs --no-shuffle \
             --output /tmp/tool-compat/mutants 2>&1 | tee /tmp/tool-compat/mutants.log
           RC=${PIPESTATUS[0]}
