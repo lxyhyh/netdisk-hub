@@ -1,0 +1,220 @@
+name: tool-compat
+
+# T-004：质量工具兼容性验证（一次性、可手动重跑）。
+#
+# 为什么不并进 test.yml：本 workflow 要装 cargo-mutants / cargo-crap / cargo-llvm-cov
+# 三个二进制并在探针工程里跑变异测试，单次 8-15 分钟，且结论只在换版本时才需要复验。
+# test.yml 要守住「每次 push 3 分钟内给结论」，不能背这个成本。
+#
+# 为什么不并进 quality-gate：quality-gate 是阶段 1 的常规门禁（PR 触发），
+# 工具选型本身是它的前置条件，塞进去就形成循环依赖。
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ master ]
+    paths:
+      - 'scripts/tool-compat/**'
+      - 'ci-tool-probe/**'
+      - '.github/workflows/tool-compat.yml'
+  pull_request:
+    branches: [ master ]
+    paths:
+      - 'scripts/tool-compat/**'
+      - 'ci-tool-probe/**'
+      - '.github/workflows/tool-compat.yml'
+
+concurrency:
+  group: tool-compat-${{ github.ref }}
+  cancel-in-progress: true
+
+# 结论汇总：每一项都真实执行，退出码与报告路径写进 job summary 与 artifact。
+# 不设 continue-on-error：任何一项失败都会让整个 workflow 变红，这就是 T-004 要的证据。
+
+jobs:
+  rust-tooling:
+    name: rust tooling (cargo-crap / cargo-mutants / coverage)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust 1.100.0
+        uses: dtolnay/rust-toolchain@1.100.0
+        with:
+          components: llvm-tools-preview
+
+      - name: Install cargo-crap 0.10.0
+        run: cargo install cargo-crap --version 0.10.0 --locked
+
+      - name: Install cargo-mutants 27.1.0
+        run: cargo install cargo-mutants --version 27.1.0 --locked
+
+      - name: Install cargo-llvm-cov 0.9.2
+        run: cargo install cargo-llvm-cov --version 0.9.2 --locked
+
+      - name: Record tool versions
+        run: |
+          set -euo pipefail
+          echo "rustc: $(rustc -V)"
+          cargo crap --version | tee /tmp/cargo-crap-version.txt
+          cargo mutants --version | tee /tmp/cargo-mutants-version.txt
+          cargo llvm-cov --version | tee /tmp/cargo-llvm-cov-version.txt
+          grep -q "cargo-crap 0.10.0" /tmp/cargo-crap-version.txt \
+            || { echo "::error::cargo-crap version mismatch"; exit 1; }
+          grep -q "cargo-mutants 27.1.0" /tmp/cargo-mutants-version.txt \
+            || { echo "::error::cargo-mutants version mismatch"; exit 1; }
+          grep -q "cargo-llvm-cov 0.9.2" /tmp/cargo-llvm-cov-version.txt \
+            || { echo "::error::cargo-llvm-cov version mismatch"; exit 1; }
+
+      - name: cargo-crap without coverage (expect exit 0, score-only report)
+        working-directory: rust
+        run: |
+          set -uo pipefail
+          mkdir -p /tmp/tool-compat
+          cargo crap --workspace --summary --format json --output /tmp/tool-compat/crap-nocov.json
+          RC=$?
+          echo "cargo-crap (no lcov) exit=$RC" | tee /tmp/tool-compat/crap-nocov.exit
+          test "$RC" -eq 0 || { echo "::error::cargo-crap without lcov failed"; exit "$RC"; }
+
+      - name: cargo-llvm-cov produce lcov
+        working-directory: rust
+        run: |
+          set -euo pipefail
+          cargo llvm-cov --locked --workspace --lcov --output-path /tmp/tool-compat/lcov.info
+          test -s /tmp/tool-compat/lcov.info
+          echo "lcov lines: $(grep -c "^SF:" /tmp/tool-compat/lcov.info)"
+
+      - name: cargo-crap with real coverage (gate fail above 6)
+        working-directory: rust
+        run: |
+          set -uo pipefail
+          cargo crap --workspace --lcov /tmp/tool-compat/lcov.info \
+            --threshold 6 --min 6 --all-rows --format markdown \
+            --output /tmp/tool-compat/crap-markdown.md
+          RC=$?
+          echo "cargo-crap (lcov, threshold 6) exit=$RC" | tee /tmp/tool-compat/crap-lcov.exit
+          cargo crap --workspace --lcov /tmp/tool-compat/lcov.info \
+            --threshold 6 --summary --format json \
+            --output /tmp/tool-compat/crap-lcov.json || true
+          # 本步骤只记录退出码与报告；是否有函数超阈值由下一步显式判定，
+          # 这样失败原因能区分“工具不能跑”与“代码 CRAP 超标”。
+          test "$RC" -eq 0 -o "$RC" -eq 1 || { echo "::error::cargo-crap with lcov broke (exit $RC)"; exit 1; }
+
+      - name: Check CRAP threshold report
+        run: |
+          set -euo pipefail
+          python3 scripts/tool-compat/check_crap_json.py /tmp/tool-compat/crap-lcov.json --threshold 6
+
+      - name: cargo-mutants (single file, verify tool runs)
+        working-directory: rust
+        run: |
+          set -uo pipefail
+          cargo mutants -p netdiskhub-core --file core/src/error.rs --no-shuffle \
+            --output /tmp/tool-compat/mutants 2>&1 | tee /tmp/tool-compat/mutants.log
+          RC=${PIPESTATUS[0]}
+          echo "cargo-mutants exit=$RC" | tee /tmp/tool-compat/mutants.exit
+          # cargo-mutants 的语义：0=全部被杀死，2=存在存活变异体（工具本身正常）。
+          # 其余退出码按工具故障处理。阶段 1 不强制变异率，所以这里接受 0 与 2。
+          case "$RC" in
+            0|2) echo "cargo-mutants ran (exit $RC) — 工具可运行";;
+            *) echo "::error::cargo-mutants failed with exit $RC"; exit 1;;
+          esac
+
+      - name: Summarize rust tooling
+        if: always()
+        run: |
+          set -euo pipefail
+          {
+            echo "## Rust 侧工具兼容性"
+            echo
+            echo '| 工具 | 版本断言 | 退出码 | 报告 |'
+            echo '|---|---|---|---|'
+            echo "| cargo-crap（无 lcov） | 0.10.0 | $(cat /tmp/tool-compat/crap-nocov.exit 2>/dev/null || echo missing) | /tmp/tool-compat/crap-nocov.json |"
+            echo "| cargo-crap（有 lcov, threshold 6） | 0.10.0 | $(cat /tmp/tool-compat/crap-lcov.exit 2>/dev/null || echo missing) | /tmp/tool-compat/crap-markdown.md |"
+            echo "| cargo-mutants | 27.1.0 | $(cat /tmp/tool-compat/mutants.exit 2>/dev/null || echo missing) | /tmp/tool-compat/mutants/ |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload rust tooling reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tool-compat-rust
+          path: |
+            /tmp/tool-compat/**
+          if-no-files-found: warn
+
+  kotlin-tooling:
+    name: kotlin tooling (pitest 0.3.0 / jacoco CRAP)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 9.7.0
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.7.0'
+
+      - name: Install Android SDK platform 37
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "${ANDROID_HOME:?}" -maxdepth 4 -type f -name sdkmanager | head -n 1)"
+          fi
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-37.0" "build-tools;36.0.0"
+          ln -sfn "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+          ls "$ANDROID_HOME/platforms"
+
+      - name: Probe pitest + jacoco CRAP on a minimal Android library
+        working-directory: ci-tool-probe/pitest-android
+        run: |
+          set -uo pipefail
+          gradle :lib:testDebugUnitTest :lib:createDebugUnitTestCoverageReport :lib:pitestDebug \
+            --no-daemon --stacktrace 2>&1 | tee /tmp/kotlin-tooling.log
+          RC=${PIPESTATUS[0]}
+          echo "gradle pitest probe exit=$RC" | tee /tmp/kotlin-pitest.exit
+          exit "$RC"
+
+      - name: Check pitest report exists and is non-trivial
+        run: |
+          set -euo pipefail
+          REPORT="$(find ci-tool-probe/pitest-android/lib/build/reports/pitest -name mutations.xml | head -n 1)"
+          test -n "$REPORT" || { echo "::error::pitest mutations.xml not found"; exit 1; }
+          echo "pitest report: $REPORT ($(wc -c < "$REPORT") bytes)"
+          python3 scripts/tool-compat/check_pitest_xml.py "$REPORT" --min-mutants 6
+
+      - name: Compute CRAP from JaCoCo XML
+        run: |
+          set -euo pipefail
+          XML="$(find ci-tool-probe/pitest-android/lib/build/reports/coverage -name "*.xml" | head -n 1)"
+          test -n "$XML" || { echo "::error::jacoco xml not found"; exit 1; }
+          echo "jacoco xml: $XML"
+          python3 scripts/tool-compat/crap_from_jacoco.py "$XML" --threshold 6 --top 20 \
+            --json /tmp/kotlin-crap.json | tee /tmp/kotlin-crap.txt
+
+      - name: Collect kotlin tooling reports
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/tool-compat-kotlin
+          cp /tmp/kotlin-tooling.log /tmp/kotlin-crap.txt /tmp/kotlin-crap.json /tmp/kotlin-pitest.exit /tmp/tool-compat-kotlin/ 2>/dev/null || true
+          cp -r ci-tool-probe/pitest-android/lib/build/reports/pitest /tmp/tool-compat-kotlin/ 2>/dev/null || true
+          cp -r ci-tool-probe/pitest-android/lib/build/reports/coverage /tmp/tool-compat-kotlin/ 2>/dev/null || true
+          ls -R /tmp/tool-compat-kotlin | head -60
+
+      - name: Upload kotlin tooling reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tool-compat-kotlin
+          path: /tmp/tool-compat-kotlin/**
+          if-no-files-found: warn

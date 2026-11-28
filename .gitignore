@@ -31,3 +31,10 @@ app/src/main/jniLibs/
 # python 临时产物
 __pycache__/
 *.pyc
+
+# Rust 变异测试产物（T-004 在本机跑 cargo-mutants 时生成）
+rust/mutants.out/
+
+# 探针工程的 Gradle 构建产物（ci-tool-probe/pitest-android 下自带 .gradle/ build/，
+# 上面的通配已经覆盖；这一行显式写出来，避免将来调整通配顺序时误提交）
+ci-tool-probe/**/build/
