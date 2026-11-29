@@ -12,14 +12,16 @@
 | T-002b | 反编译 1 个 APK 跑通索引格式 | 0 | 已完成 |
 | T-002c | 各网盘登录流程侦察与可行性判定 | 0 | **已完成** |
 | T-002d | 反编译百度 + Flutter 网盘壳确认 | 0 | **已完成** |
-| T-002e | GitHub Actions CI 基础设施搭建 | 1 前置 | 进行中（第 1、2、3 轮完成；test / quality-gate workflow 未做） |
+| T-002e | GitHub Actions CI 基础设施搭建 | 1 前置 | **已完成**（build / rust / test / tool-compat / quality-gate 五个 workflow 均已实跑） |
 | T-003 | UniFFI 构建链最小化集成验证 | 1 前置 | **已完成**（七项验证均由 CI 实测） |
-| T-004 | CRAP / 变异测试工具兼容性复核 | 1 前置 | 待启动（依赖 T-002e） |
+| T-004 | CRAP / 变异测试工具兼容性复核 | 1 前置 | **已完成**（四件工具均在 CI 实测可用） |
 | T-005 | Go/No-Go 决策与 MVP 网盘锁定 | 0 | **已完成（No-Go）** |
 | T-006 | 百度网盘原生登录攻关与第二家准入验证 | 0 | **已完成** |
+| T-005R | MVP 准入重评（决策记录，不锁定 MVP） | 0 | **已完成（Go，待用户审核）** |
 | T-101 | 定义 UniFFI 深接口（统一 Provider 接口） | 1 | **已完成** |
 | T-102 | 实现 MockProvider（两个假 Adapter 验证 seam） | 1 | **已完成** |
 | T-103 | Kotlin UseCase 层与契约测试 | 1 | **已完成** |
+| T-104 | CRAP ≤6 与 lint / typecheck / test 门禁接入 | 1 | **已完成** |
 
 **编号规则**
 
@@ -557,7 +559,7 @@ reverse/ 目录用于存放反编译资料（不进 Git）。
 ## T-002e GitHub Actions CI 基础设施搭建
 
 **阶段**：阶段1前置
-**状态**：进行中（第 1、2、3 轮完成；test / quality-gate workflow 未做）
+**状态**：**已完成（2026-11-29）** —— 五个 workflow 全部实跑通过（build / rust / test / tool-compat / quality-gate）
 **依赖**：GitHub 公开仓库已创建并首次 push 完成
 **优先级**：高于 T-003 / T-004
 
@@ -852,13 +854,36 @@ CI 日志末行 `Verification successful`，6 个 `.so` 全部 `(OK)`。原有�
 PASS: 6 个原生库通过 清单 / ELF / PT_LOAD 16 KB 对齐 / GNU_RELRO 官方条件 / ZIP 页对齐 / 符号 检查
 ```
 
-**未完成（保留，不标完成）**
+**第 4 批补齐（2026-11-29）：test / tool-compat / quality-gate 三个 workflow**
 
-- 运行时端到端：`probeMagic()` 的返回值未在本轮（T-002e 第 3 轮）实际执行过；该验证已由 **T-003** 于 CI 完成（run 46150707856，见 T-003 完成情况）。
-- `test` workflow（单元测试）与 `quality-gate` workflow（CRAP / 变异）仍未建立。
-- `docs/evidence/ci-setup.md` 的第 3 轮记录见 §11。
+第 1–3 轮只覆盖「APK 能打出来」与「Rust 能交叉编译」，单测与质量门禁是空白。本批补齐后 **T-002e 的七项 workflow 要求全部落地**：
 
-**证据归档**：`docs/evidence/ci-setup.md` §11（本轮完整实测记录）。
+| workflow | 触发 | 对应任务卡第几项 | 实测 run |
+|---|---|---|---|
+| `build.yml` | push / PR / 手动 | 1–4（Kotlin 编译 / Rust 交叉编译 / UniFFI 绑定 / APK 打包） | 46212592826（success） |
+| `rust.yml` | push（`rust/**`）+ 手动 | 2（Rust 双 ABI 交叉编译独立验证） | 46212592738（success） |
+| `test.yml` | push（paths 过滤）+ 手动 | 5（JUnit 5 + cargo test） | 46212592685（success） |
+| `tool-compat.yml` | push（工具探针路径）+ 手动 | 6–7 的工具可用性证明 | 46211227777（success） |
+| `quality-gate.yml` | **PR + 手动** | 6（CRAP 门禁）+ lint / typecheck / test | 46211235895（success，两 job 全绿） |
+
+未做的部分与原因：
+
+- **变异测试（第 7 项）只做到「工具可跑」，没进门禁**：`docs/ARCHITECTURE.md` 的门禁表写明
+  「100% 变异覆盖不是阶段 1 硬门禁」，阶段 2 才要求核心模块 ≥ 90%。`tool-compat.yml` 已用
+  `ci-tool-probe/pitest-android/` 与 `cargo-mutants` 证明两件工具在 AGP 9.3.1 / Rust 1.100.0
+  下可跑（pitest 实测 `mutants=12 detected=11 covered=11`，cargo-mutants 实测单文件 5 个变异体），
+  接入产品构建留到阶段 2。
+- **五个 workflow 的路径过滤各不相同，均为设计取舍**（2026-11-29 复核修正，见下）：
+  - `build.yml` 与 `test.yml` 都用 `paths-ignore: docs/** / reverse/** / **/*.md`，**docs-only 改动不触发**；
+  - `rust.yml` 用 `paths: rust/**`，只在 Rust 与自身 workflow 变化时跑；
+  - `tool-compat.yml` 用 `paths: scripts/tool-compat/** / ci-tool-probe/**`，只在工具探针变化时跑；
+  - `quality-gate.yml` **只有 PR 与手动触发，不随 push 跑**（T-104 卡的设计要求：门禁挂在合并入口）。
+  该过滤由 commit 97c2193「独立 test workflow + CI 路径过滤」引入；早期版本确实没有过滤，
+  但当前实现已与分档策略一致，此处旧记述作废。
+
+**证据归档**：`docs/evidence/ci-setup.md` §3–§4（第 1 轮）、§10（第 2 轮）、§11（第 3 轮 + 验收加固）。
+第 4 批（`test` / `tool-compat` / `quality-gate`）的实测证据在 `docs/TASKS.md` T-104 卡「完成情况」与
+`.github/workflows/` 各文件头部注释；`ci-setup.md` 尚未补写该批次小节（记为待办，不虚构章节号）。
 
 ---
 
@@ -1014,7 +1039,7 @@ CI 实测：`build` run [46150707856](https://github.com/lxyhyh/netdisk-hub/acti
 ## T-004（阶段1前置）：CRAP / 变异测试工具兼容性复核
 
 - 阶段：1 前置
-- 状态：待启动
+- 状态：**已完成（2026-11-29）**
 - 类型：工具验证（**不写业务代码**）
 
 ### 目标
@@ -1593,6 +1618,143 @@ A 可独立实现（带条件性人机验证依赖）/ B 需攻关（等用户�
 - CI：`build.yml` 与 `rust.yml` 均新增 `cargo test --workspace --locked` 步骤；Android 构建、双 ABI 检查、UniFFI 绑定检查、APK 原生库检查全部保留
 - 踩坑记录：两个 Mock 的契约测试并行执行时会争用同名临时文件（`Os { code: 2, kind: NotFound }`），已改为按 Provider id 分文件
 
+## T-104（阶段1）：CRAP ≤6 与 lint / typecheck / test 门禁接入
+
+**阶段**：阶段1
+**状态**：**已完成（2026-11-29）**
+**依赖**：T-003（UniFFI 构建链）、T-004（工具选型）
+**优先级**：阶段 1 的合入前置
+
+### 目标
+
+把 `docs/ARCHITECTURE.md` §8 门禁表里「阶段 1：CRAP ≤ 6（CI 硬门禁）」真正接进 CI，
+并让 lint / typecheck / test 三类检查在同一个 workflow 里以「任一不满足即非零退出」的形式存在。
+
+### 设计要点
+
+| 要点 | 决定 | 理由 |
+|---|---|---|
+| 触发方式 | `pull_request` master + `workflow_dispatch`，**不随 push 跑** | push 已有 `build.yml` 覆盖「APK 能打出来」；本 workflow 单次 5–9 分钟，挂 push 上会把反馈延迟拉长 |
+| 文件 | `.github/workflows/quality-gate.yml`，两个 job | Android 与 Rust 的工具链完全不重叠，拆开可并行、失败定位更直接 |
+| Rust CRAP | `cargo llvm-cov --lcov` → `cargo crap --fail-above` | `--fail-above` 本身就是门禁，不在 CI 里写第二套阈值判定 |
+| Kotlin CRAP | `enableUnitTestCoverage`（JaCoCo XML）→ `scripts/tool-compat/crap_from_jacoco.py` | Maven 生态没有可用 Kotlin CRAP 工具（T-004 结论） |
+| Kotlin CRAP 口径 | `--include com.netdiskhub.app --exclude com.netdiskhub.app.ProviderProbe` | UniFFI 生成绑定与纯编译期探针不该被手写代码的门禁约束 |
+| 失败语义 | 每个 Gate 透传真实退出码，不做 `continue-on-error` | 「警告也算过」会让门禁失去意义 |
+| 报告 | 两个 job 都 `if: always()` 归档日志与 JSON 到 artifact | 失败时要能定位到具体函数与具体 gate |
+
+### 为什么必须 include / exclude
+
+不用 `--include com.netdiskhub.app --exclude com.netdiskhub.app.ProviderProbe` 时，
+全量 464 个方法里有 17 个超阈值 6，**全部来自不该被约束的两类代码**：
+
+| 类别 | 代表 | CRAP | 原因 |
+|---|---|---:|---|
+| UniFFI 生成绑定 | `Netdiskhub_coreKt.uniffiCheckApiChecksums`（comp=14） | 210.00 | 工具产物，不是手写代码 |
+| 同上 | `Disposable$Companion.destroy`（comp=12） | 156.00 | 同上 |
+| 纯编译期探针 | `ProviderProbe.describe`（comp=10） | 110.00 | 宿主机没有可执行路径，覆盖率恒 0 |
+| 同上 | `ProviderProbe.exercise`（comp=8） | 72.00 | 同上 |
+
+不排除的后果是门禁永远红，且红的原因与手写代码质量无关。
+
+### 验收
+
+- [x] `.github/workflows/quality-gate.yml` 存在，`on` 只有 `pull_request` 与 `workflow_dispatch`
+- [x] Android job 含 lint / typecheck / 单测 / 用例数断言 / CRAP 五个 gate
+- [x] Rust job 含单测 / 用例数断言 / CRAP / clippy / rustfmt 五个 gate
+- [x] 任一 gate 失败即 workflow 失败（无 `continue-on-error`）
+- [x] 两侧 CRAP 阈值均为 6，且超阈值时实际返回非零
+- [x] 报告可下载并能定位到失败模块（artifact `quality-gate-android` / `quality-gate-rust`）
+- [x] Rust 与 Kotlin 手写代码在阶段 1 全部门禁下均为 0 个超阈值函数
+- [x] 在 CI 上真实跑通一次并留日志
+
+### 完成情况（2026-11-29）
+
+#### 真实 CI 证据
+
+`quality-gate` run [46211235895](https://github.com/lxyhyh/netdisk-hub/actions/runs/46211235895)
+（commit `5ad7c1f`，`workflow_dispatch`）—— 两个 job 全绿：
+
+| job | 耗时 | 结果 |
+|---|---:|---|
+| `android quality (lint / typecheck / test / CRAP)` | 5m24s | success |
+| `rust quality (test / CRAP / clippy / fmt)` | 1m48s | success |
+
+Android 侧逐 gate 实测（取自 job 日志）：
+
+| Gate | 命令 | 实测输出 |
+|---|---|---|
+| 1 lint | `gradle :app:lintDebug` | `BUILD SUCCESSFUL in 3m 2s`，`lint exit=0` |
+| 2 typecheck | `:app:compileDebugKotlin :app:compileDebugUnitTestKotlin` | `BUILD SUCCESSFUL in 18s`，`compile exit=0` |
+| 3 单测 | `:app:testDebugUnitTest` | `BUILD SUCCESSFUL in 15s`，`unit test exit=0` |
+| 3b 用例数 | `verify-jvm-tests.py` | `kotlin totals: tests=32 failures=0 errors=0 skipped=0` + `kotlin test gate OK` |
+| 4 CRAP | `:app:createDebugUnitTestCoverageReport` + `crap_from_jacoco.py` | `report.xml` 229928 B；`methods=84 over_threshold=0`；最差 `UseCaseResultKt.valuedDetail CRAP=5.00 (comp=5 cov=0.97)` |
+
+Rust 侧逐 gate 实测：
+
+| Gate | 命令 | 实测输出 |
+|---|---|---|
+| 5 单测 | `cargo test --workspace --locked --no-fail-fast` | 全绿 |
+| 5b 用例数 | `verify-rust-tests.py` | `rust test gate OK`（当时门槛 66） |
+| 6 CRAP | `cargo llvm-cov --lcov` + `cargo crap --fail-above` | `lcov files: 14`；`cargo-crap 0.10.0` 报告 `netdiskhub-core 185 函数 / 0 超阈值`、`uniffi-bindgen 1 函数 / 0 超阈值`，标题行 `✅ No CRAP threshold violations` |
+| 7 clippy | `cargo clippy --all-targets -- -D warnings` | `Finished dev profile in 18.95s`，零告警 |
+| 7 rustfmt | `cargo fmt --all -- --check` | 无输出（`fmt.log` 0 B） |
+
+#### 工具版本（本次 CI 实测）
+
+| 工具 | 版本 / 断言方式 |
+|---|---|
+| rustc | `1.100.0 (0ef1bc386 2026-11-09)`，`case` 断言前缀 |
+| cargo-llvm-cov | `0.9.2`，由 `taiki-e/install-action@v2` 安装，`grep -q` 断言 |
+| cargo-crap | `0.10.0`，同上 |
+| NDK | `30.0.16248370`，读 `source.properties` 的 `Pkg.Revision` 断言 |
+| cargo-ndk | `4.1.2`，`--locked` 安装 |
+
+#### 一处必须记住的口径差异
+
+同一份代码，**本机自测 127 个方法与 CI 84 个方法**，两者都 0 超阈值，但数字不能混用：
+
+- 本机用 `kotlinc` 把主源码与测试源码一次性编到同一目录，`jacococli report --classfiles` 指向该目录，
+  于是**测试类本身也被计入**（例如 `ProviderUseCasesHandleRejectionTest.assertInvalidSession` CRAP=3.07）
+- CI 的 `createDebugUnitTestCoverageReport` 只对 `debug` 编译产物出报告，测试类不参与
+
+因此**门禁口径以 CI 为准**，本机数字只能用来预演「有没有函数会超」。
+
+#### 过程中发现并修掉的真实回归
+
+commit `5b08161` 为把 CRAP 压到 ≤6 而拆分函数时，顺手改写了三处会直接暴露给 Kotlin 的文案。
+`build` run [46211227723](https://github.com/lxyhyh/netdisk-hub/actions/runs/46211227723) 在真机上实测到回归：
+`UniffiRuntimeTest.t09_errorsCrossTheUniffiBoundary` FAILED，`java.lang.AssertionError at UniffiRuntimeTest.kt:279`
+（断言 `detail.contains("..")`，而文案已被改成「路径中不允许出现点段」）。
+
+已在 commit `755668f` 修复并新增 `boundary_messages_are_part_of_the_contract` 把文案锁死：
+
+| 场景 | 恢复后的文案 |
+|---|---|
+| 路径含 `.` / `..` 段 | `路径中不允许出现 . 或 .. 段` |
+| mkdir / upload 父目录不存在 | `父目录不存在：<path>` |
+| rename 目标父目录不存在 | `目标父目录不存在：<path>` |
+
+修复后 `build` run [46212592826](https://github.com/lxyhyh/netdisk-hub/actions/runs/46212592826) 22 条仪器测试全绿。
+**结论：错误文案是对外契约，降复杂度不得改措辞。**
+
+#### 与既有 workflow 的关系
+
+| workflow | 触发 | 职责 |
+|---|---|---|
+| `build.yml` | push / PR / 手动 | APK 打包 + UniFFI 绑定 + 原生库 + 16 KB 对齐 + 仪器测试 |
+| `test.yml` | push（paths 过滤）+ 手动 | Kotlin JVM 单测 + Rust 单测（快速回归） |
+| `rust.yml` | push（`rust/**` 过滤）+ 手动 | Rust 双 ABI 交叉编译 |
+| `tool-compat.yml` | push（工具探针路径）+ 手动 | T-004 的四件工具可用性证明 |
+| `quality-gate.yml` | **PR + 手动** | lint / typecheck / test / CRAP / clippy / fmt 六类门禁 |
+
+#### 尚未覆盖
+
+- **变异率不在本 workflow**：阶段 1 按 `docs/ARCHITECTURE.md` 不卡变异；阶段 2 接入时把
+  `ci-tool-probe/pitest-android/` 的配置搬进产品构建即可（ADR-002 已复核工具可用）
+- **CRAP 只覆盖 Rust 与 Kotlin 手写代码**：没有对 Gradle 脚本、workflow YAML、Python 脚本做复杂度度量
+- **lint 目前只有 AGP 内置 lint**：detekt / ktlint 未引入（新依赖需先走 ADR）
+
+---
 ## 阶段 0：控制面与接口侦察
 
 - T-001 建立项目控制面与接口盘点（进行中）
@@ -1602,19 +1764,20 @@ A 可独立实现（带条件性人机验证依赖）/ B 需攻关（等用户�
 - **T-002d 反编译百度 + Flutter 网盘壳确认（已完成）**
 - **T-005 Go/No-Go 决策与 MVP 网盘锁定（已完成：No-Go，未锁定 MVP）**
 - **T-006 百度网盘原生登录攻关与第二家准入验证（已完成：百度改判「原生登录可行」，硬准入数量 1→2，T-005 结论未重跑）**
+- **T-005R MVP 准入重评（已完成：可行集合 1→2，判定 Go；**只出决策记录，MVP 未锁定、SCOPE.md 未改**，等用户审核）**
 
 ## 阶段 1 前置
 
-- **T-002e GitHub Actions CI 基础设施搭建（进行中：第 1、2、3 轮完成，test / quality-gate 待做，优先级最高）**
+- **T-002e GitHub Actions CI 基础设施搭建（已完成：build / rust / test / tool-compat / quality-gate 五个 workflow 全部实跑通过）**
 - **T-003 UniFFI 构建链最小化集成验证（已完成：七项验证全部由 CI 实测，22 条仪器测试在 API 36 模拟器上全绿）**
-- **T-004 CRAP / 变异测试工具兼容性复核（待启动，依赖 T-002e）**
+- **T-004 CRAP / 变异测试工具兼容性复核（已完成：cargo-crap / cargo-mutants / pitest / JaCoCo-CRAP 四件工具均在 CI 实测可用）**
 
 ## 阶段 1：Provider 抽象 + MockProvider
 
 - **T-101 定义 UniFFI 深接口（已完成：通用模型 / 认证输入 / 不透明会话 / 统一错误 / 9 个 Provider 操作 / UniFFI 句柄导出）**
 - **T-102 实现 MockProvider（已完成：MockAlpha + MockBeta 两个实现，同一套契约测试全部通过）**
 - **T-103 Kotlin UseCase 层与契约测试（已完成：12 条契约测试与 T-003 十项同批在真实设备上通过）**
-- T-104 CRAP ≤6 与 lint/typecheck/test 门禁接入
+- **T-104 CRAP ≤6 与 lint/typecheck/test 门禁接入（已完成：quality-gate.yml 两 job 六类门禁在 CI 实跑全绿）**
 
 ## 阶段 2：单网盘纵向切片
 

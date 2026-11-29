@@ -4,6 +4,65 @@
 
 ## [未发布]
 
+### T-005R MVP 准入重评（2026-11-29）
+
+**结论：可行集合从 1 个（坚果云）增加到 2 个（坚果云 + 百度网盘），Go 判据「可行集合 ≥ 2」成立，判定 Go。判据一个字没改，分子变化全部来自 T-006 系列把百度从「需攻关」改判为「原生登录可行」。T-005 的历史 No-Go 原样保留，MVP 未锁定，`docs/SCOPE.md` 未改，等用户审核。**
+
+#### 新增
+
+- `docs/evidence/mvp-go-no-go-r.md`（340 行 / 21703 B，12 节）：T-005R 决策记录。含「与 T-005 的关系」（只新增不改写）、判据逐条照抄、逐家准入对照表、可行集合计算、MVP 组合建议（坚果云 + 百度）、三条限制（两家各有条件性风险 / 百度 B 短信路径仍是需攻关 / 本批无新取证）、本批不做的事、对后续任务的输入、可信度声明
+
+#### 修改
+
+- `docs/TASKS.md`（本批实际改动）：索引表新增 T-005R 行；阶段 0 清单新增 T-005R 条目
+
+#### 说明
+
+- **只出决策记录，不改范围文件**：`docs/SCOPE.md` 的 MVP 冻结段、`docs/PROVIDERS.md` 的准入结论改写都留到用户审核后
+- **不重新取证**：所有结论都来自仓库内已有文件，没有重新反编译、没有新增静态证据、没有发任何真实请求
+- 上一份 `docs/evidence/mvp-go-no-go.md`（T-005，No-Go）原样保留，它是「截至 `4a8464d` 的证据下的正确结论」
+
+### T-002e 第 4 批（test / tool-compat / quality-gate）+ T-004 工具复核 + T-104 质量门禁（2026-11-29）
+
+**结论：CI 基础设施从「能把 APK 打出来」补齐到「单测 + 质量门禁」——新增 `test.yml`、`tool-compat.yml`、`quality-gate.yml` 三个 workflow，T-004 的四件工具（cargo-crap / cargo-mutants / pitest / 自建 JaCoCo-CRAP）全部在 CI 实测可用，T-104 的 lint / typecheck / test / CRAP 六类门禁在 `quality-gate` run 46211235895 两个 job 全绿。同批修掉一个由降复杂度重构引入的真实行为回归（错误文案被改写，仪器测试 t09 实测失败）。**
+
+#### 新增
+
+- `.github/workflows/test.yml`：JUnit 5（Kotlin JVM 单测，32 条）+ cargo test（Rust 67 条），两 job 各自跑 `scripts/verify-jvm-tests.py` 与 `scripts/verify-rust-tests.py` 做断言
+- `.github/workflows/tool-compat.yml`：`rust-tooling` 13 step + `kotlin-tooling` 9 step，实测 cargo-crap 0.10.0 / cargo-mutants 27.1.0 / `pl.droidsonroids.pitest` 0.3.0 / JaCoCo 0.8.14
+- `.github/workflows/quality-gate.yml`（279 行）：`pull_request` + `workflow_dispatch` 触发，**不随 push 跑**；`android-quality` 走 Gate1 lint → Gate2 typecheck → Gate3 单测 → Gate3b 用例数校验 → Gate4 CRAP；`rust-quality` 走 Gate5 test → Gate5b 用例数校验 → Gate6 cargo llvm-cov + cargo crap --fail-above → Gate7 clippy -D warnings + fmt --check
+- `scripts/tool-compat/crap_from_jacoco.py`：从 JaCoCo XML 的 COMPLEXITY / INSTRUCTION 计数器算 CRAP = comp² ×(1−cov)³ + comp；新增 `--include` / `--exclude` 前缀筛选
+- `scripts/tool-compat/assert_crap_gate.py`、`scripts/tool-compat/check_pitest_xml.py`：门禁语义与 pitest 报告校验
+- `ci-tool-probe/pitest-android/`：最小 Android library 探针工程，用于验证 pitest 0.3.0 与 AGP 9.3.1 / Gradle 9.7.0 / JUnit 5 共存
+- `app/src/test/kotlin/com/netdiskhub/app/usecase/ProviderUseCasesHandleRejectionTest.kt`：3 条用例，锁死「九类句柄操作对未知句柄一律 INVALID_SESSION」且「句柄校验发生在本机 Rust 调用之前」
+
+#### 修改
+
+- `app/build.gradle.kts`：`buildTypes` 新增 `debug { enableUnitTestCoverage = true }`（AGP 9 里 `isTestCoverageEnabled` 已废弃改名）
+- `app/src/main/kotlin/com/netdiskhub/app/usecase/UseCaseResult.kt`：`mapException` 由 10 分支 `when` 改为「查表 + 取值辅助」（`KIND_BY_VARIANT` / `pathOf` / `retryAfterOf` / `namedDetail` / `valuedDetail` / `detailOf`），`mapThrowable` 拆出 `kindOf` / `prefixOf` / `fallbackMessage`；**文案一字未改**，编译期穷尽性校验由 `ProviderProbe.describe` 的无 `else` 穷尽 `when` 继续承担
+- `app/src/main/kotlin/com/netdiskhub/app/usecase/ProviderUseCases.kt`：`requireBackgroundThread` 拆出 `isMainThread()`，避免 `Looper.myLooper()` 被调用两次
+- `scripts/verify-jvm-tests.py`：`MIN_TESTS` 提到 30，必查用例追加 3 条（共 16 条）
+- `scripts/verify-rust-tests.py`：`MIN_PASSED` 66 → **67**
+- `docs/ADR/ADR-001-crap-tool.md`：状态改「已定稿并接入 CI」，新增定稿节（Rust 用 `cargo llvm-cov --lcov` → `cargo crap --fail-above`；**不要省略 `--lcov`**，否则按 0% 覆盖率计分；Kotlin 侧 Maven 无可用工具故自建；`--include com.netdiskhub.app --exclude com.netdiskhub.app.ProviderProbe` 的必须性）
+- `docs/ADR/ADR-002-kotlin-mutation.md`：状态改「已复核可共存；阶段 1 不接入产品构建」，记 CI 实测 `mutants=12 detected=11 covered=11`
+- `docs/TASKS.md`：索引表 T-002e / T-004 改已完成并新增 T-104 行；T-002e 卡「未完成」整节替换为「第 4 批补齐」（5 workflow × 触发 × 实测 run ID 表）；新增 T-104 任务卡
+
+#### 修复
+
+- **降 CRAP 重构改写了对外错误文案（CI 仪器测试实测回归）**：commit `5b08161` 为拆分函数把 `"路径中不允许出现 . 或 .. 段"` 简写成 `"路径中不允许出现点段"`、把 rename 专用的 `"目标父目录不存在：{}"` 合并进通用的 `"父目录不存在：{}"`，导致 `UniffiRuntimeTest.t09_errorsCrossTheUniffiBoundary` 断言失败（build run 46211227723）。修法是恢复原文案、给 `require_existing_dir` 加 `label` 参数，并新增 Rust 回归测试 `boundary_messages_are_part_of_the_contract()` 用 `assert_eq` 锁死三条对外文案（commit `755668f`）
+- `crap_from_jacoco.py` 的 exclude 空列表判定错误：`_matches(dotted, [])` 返回 true，导致 `--exclude` 不传时把所有方法都剔除。改为 `if not _matches(dotted, includes) or (excludes and _matches(dotted, excludes))`
+
+#### CI 实测
+
+- `quality-gate` run **46211235895** success：android job 5m24s（lint 3m2s / compile 18s / test 15s / coverage 12s），`crap: methods=84 over_threshold=0`；rust job 1m48s，`lcov files: 14`，cargo-crap 报告 `## ✅ No CRAP threshold violations`（netdiskhub-core 185 函数 / 0 超阈值）
+- `test` run 46212592685、`rust` run 46212592738、`tool-compat` run 46211227777 均 success
+- `build` run **46212592826** success（7m35s），22 条仪器测试全绿，artifacts `app-debug-apk` + `android-instrumented-test-reports`
+
+#### 说明
+
+- **本机 CRAP 口径与 CI 不同**：本机编译含 `ProviderProbe` 时是 127 个方法，CI 的 `--exclude` 后是 84 个；两者都 0 超阈值，但**不能直接比较方法数**
+- **变异测试仍不进门禁**：`docs/ARCHITECTURE.md` 门禁表写明「100% 变异覆盖不是阶段 1 硬门禁」，本批只做到「工具在 CI 可跑」，接入留到阶段 2
+- **本机不能编译 Android**：上述 Kotlin 侧结论中，「本机 32 条单测全绿、CRAP 0 超阈值」是 kotlin-compiler-embeddable 命令行 + JUnit console + JaCoCo 的**工具证据**，任何 APK / Gradle 结论只以 CI 为准
 ### T-003 / T-103 Android 运行时验证与 Kotlin UseCase 层（2026-11-28）
 
 **结论：UniFFI 构建链的七项验证全部由 CI 实测通过，且 Kotlin UseCase 层与契约测试首次在真实 Android 设备上执行 —— `build` run 46150707856（commit `a2a2992`）27 个 step 全绿，22 条仪器测试（T-003 十项 + T-103 十二项）全部通过，APK 产物已下载核验。T-003 此前只有「构建链通、产物在 APK 里」的静态证据，运行时端到端一直是空白；本批补齐。**
