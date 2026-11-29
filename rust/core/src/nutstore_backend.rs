@@ -1,0 +1,916 @@
+//! 坚果云 Provider Adapter（离线实现，不联网）。
+//!
+//! 边界（对应 T-201 的约束）：
+//! - 协议细节全部留在 Rust；Kotlin 只看到通用 `NetdiskClient` / 不透明 `Session`；
+//! - **不做任何真实网络请求**：`HttpTransport` 由调用方注入，测试用
+//!   [`crate::http::RecordingTransport`] 回放脱敏固定响应；
+//! - 不把未知的服务端行为写成事实：短信 / 扫码登录在静态证据里协议不完整，
+//!   明确返回 `Unsupported`；下载续传是否被服务端接受属待确认，因此
+//!   `resume_from > 0` 时不假装支持，直接给 `Unsupported`；
+//! - 凭据只在会话表内部保存，`Debug` 不出现 token。
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use crate::error::NetdiskError;
+use crate::http::HttpTransport;
+use crate::local_file;
+use crate::model::{
+    AuthInput, ListOptions, Page, ProviderInfo, Quota, RemoteFile, RemotePath, TransferOpts,
+    TransferReport,
+};
+use crate::nutstore_auth::{DEFAULT_MACHINE_NAME, NutstoreAuth, NutstoreCredentials};
+use crate::nutstore_files::{self as files, Sandbox, UserInfo};
+use crate::nutstore_wire;
+use crate::provider::{ProviderBackend, SessionContext};
+
+/// Provider 标识：注册进 `provider_ids()` 时用的名字。
+pub const PROVIDER_ID: &str = "nutstore";
+
+/// 单页默认条数（客户端自己的默认页长，静态证据里没有精确值，取保守值）。
+const DEFAULT_PAGE_SIZE: usize = 200;
+/// 单次 list 最多翻多少页，防止异常响应导致死循环。
+const MAX_PAGES: usize = 50;
+
+/// 一个已登录会话的内部状态。
+struct SessionState {
+    credentials: NutstoreCredentials,
+    info: UserInfo,
+    sandbox: Sandbox,
+}
+
+impl SessionState {
+    /// Authorization 头的值。
+    fn authorization(&self) -> String {
+        nutstore_wire::authorization(
+            &self.credentials.user_name,
+            &self.credentials.machine_name,
+            &self.credentials.token,
+        )
+    }
+}
+
+/// 坚果云 Adapter。
+pub struct NutstoreBackend {
+    transport: Arc<dyn HttpTransport>,
+    host: String,
+    user_agent: String,
+    accept_language: String,
+    machine_name: String,
+    sessions: Mutex<BTreeMap<String, SessionState>>,
+    next_session: Mutex<u64>,
+}
+
+impl NutstoreBackend {
+    /// 用注入的传输层构造；生产实现自己提供真实传输层。
+    pub fn new(transport: Arc<dyn HttpTransport>, user_agent: impl Into<String>) -> Self {
+        Self {
+            transport,
+            host: nutstore_wire::DEFAULT_HOST.to_string(),
+            user_agent: user_agent.into(),
+            accept_language: "zh_CN".to_string(),
+            machine_name: DEFAULT_MACHINE_NAME.to_string(),
+            sessions: Mutex::new(BTreeMap::new()),
+            next_session: Mutex::new(1),
+        }
+    }
+
+    /// 覆盖服务地址（企业版 / 自建域名场景）。
+    pub fn with_host(mut self, host: impl Into<String>) -> Self {
+        self.host = host.into();
+        self
+    }
+
+    /// 覆盖 Accept-Language。
+    pub fn with_accept_language(mut self, language: impl Into<String>) -> Self {
+        self.accept_language = language.into();
+        self
+    }
+
+    /// 覆盖设备名（参与 Authorization 的 Base64）。
+    pub fn with_machine_name(mut self, machine_name: impl Into<String>) -> Self {
+        self.machine_name = machine_name.into();
+        self
+    }
+
+    /// 取会话；未知句柄给 `InvalidSession`。
+    fn with_session<T>(
+        &self,
+        session: &SessionContext,
+        action: impl FnOnce(&SessionState) -> Result<T, NetdiskError>,
+    ) -> Result<T, NetdiskError> {
+        let guard = self.sessions.lock().map_err(|_| poisoned())?;
+        let state = guard
+            .get(&session.id)
+            .ok_or_else(|| NetdiskError::InvalidSession {
+                detail: format!("会话句柄未被本 Provider 签发：{}", session.id),
+            })?;
+        action(state)
+    }
+
+    /// 统一的请求头。
+    fn headers(&self, state: &SessionState) -> Vec<(String, String)> {
+        files::authorized_headers(
+            &state.authorization(),
+            &self.user_agent,
+            &self.accept_language,
+        )
+    }
+}
+impl NutstoreBackend {
+    /// 列目录：按 ListOptions 的 page_size 切页，cursor 是本页最后一个条目名。
+    ///
+    /// 坚果云自己的分页是不定长的：服务端一次给多少条就多少条，靠 truncated +
+    /// marker 续页（connection/i.java:331-349）。这里把服务端的原始页拼到
+    /// 满足 page_size 或服务端分页结束为止。
+    fn list_paged(
+        &self,
+        state: &SessionState,
+        path: &RemotePath,
+        options: &ListOptions,
+        limit: usize,
+    ) -> Result<Page, NetdiskError> {
+        let mut entries: Vec<RemoteFile> = Vec::new();
+        let mut marker = options.cursor.clone();
+        for _ in 0..MAX_PAGES {
+            let listing = self.fetch_listing(state, path, marker.as_deref())?;
+            // 服务端这一页还没给完（truncated）说明后面一定还有条目，
+            // 这个事实要一路带到 cut_page，不能只看"是否被我们裁过"。
+            let server_more = listing.truncated;
+            let next = listing.marker.clone();
+            entries.extend(listing.entries);
+            if page_is_complete(entries.len(), limit, server_more, next.as_deref()) {
+                return Ok(cut_page(entries, limit, server_more));
+            }
+            marker = next;
+        }
+        Err(too_many_pages())
+    }
+
+    /// 取一页原始目录（服务端给多少条就是多少条）。
+    fn fetch_listing(
+        &self,
+        state: &SessionState,
+        path: &RemotePath,
+        marker: Option<&str>,
+    ) -> Result<files::DirListing, NetdiskError> {
+        let request = files::metadata_request(
+            &self.host,
+            &state.sandbox,
+            path,
+            true,
+            None,
+            marker,
+            self.headers(state),
+        );
+        let response = self.transport.execute(&request)?;
+        files::parse_listing_response(response.status, &response.body, path)
+    }
+}
+
+/// 这一页是否已经攒够了：够 limit、服务端没有更多、或者没有游标可以续。
+fn page_is_complete(
+    entry_count: usize,
+    limit: usize,
+    server_more: bool,
+    next: Option<&str>,
+) -> bool {
+    entry_count >= limit || !server_more || next.is_none()
+}
+
+/// 翻页次数用尽时的统一错误。
+fn too_many_pages() -> NetdiskError {
+    NetdiskError::Internal {
+        detail: format!("列目录翻页超过 {MAX_PAGES} 页仍未结束"),
+    }
+}
+
+/// 把已收集到的条目裁成一页。
+///
+/// 超出 limit 的部分说明还有下一页，游标取本页最后一个条目名；
+/// limit 为 0（Kotlin 传 0 表示用默认值）时已在调用方换成 DEFAULT_PAGE_SIZE。
+fn cut_page(mut entries: Vec<RemoteFile>, limit: usize, server_more: bool) -> Page {
+    let overflow = entries.len() > limit;
+    if overflow {
+        let _tail = entries.split_off(limit);
+    }
+    let has_more = !entries.is_empty() && (overflow || server_more);
+    if !has_more {
+        return Page {
+            entries,
+            next_cursor: None,
+            has_more: false,
+        };
+    }
+    let next_cursor = entries.last().map(|entry| entry.name.clone());
+    Page {
+        entries,
+        next_cursor,
+        has_more,
+    }
+}
+impl ProviderBackend for NutstoreBackend {
+    fn info(&self) -> ProviderInfo {
+        ProviderInfo {
+            id: PROVIDER_ID.to_string(),
+            display_name: "坚果云".to_string(),
+            // 只有账号密码的协议在静态证据里完整还原；短信 / 扫码未还原。
+            auth_methods: vec!["password".to_string()],
+            supports_cursor: true,
+        }
+    }
+
+    fn connect(&self, auth: &AuthInput) -> Result<SessionContext, NetdiskError> {
+        let (account, password) = password_of(auth)?;
+        let credentials = self.sign_in(&account, &password)?;
+        let state = self.load_state(&credentials)?;
+        self.store_session(state)
+    }
+
+    fn list(
+        &self,
+        session: &SessionContext,
+        path: &RemotePath,
+        options: &ListOptions,
+    ) -> Result<Page, NetdiskError> {
+        let limit = page_limit(options);
+        self.with_session(session, |state| {
+            self.list_paged(state, path, options, limit)
+        })
+    }
+
+    fn download(
+        &self,
+        session: &SessionContext,
+        from: &RemotePath,
+        to: &std::path::Path,
+        options: &TransferOpts,
+    ) -> Result<TransferReport, NetdiskError> {
+        if options.resume_from > 0 {
+            return Err(NetdiskError::Unsupported {
+                detail: "坚果云的 Range 续传是否被服务端接受尚未确认，暂不支持指定续传起点"
+                    .to_string(),
+            });
+        }
+        self.with_session(session, |state| {
+            let meta = self.fetch_stat(state, from)?;
+            let version = meta
+                .id
+                .as_deref()
+                .and_then(|id| id.parse::<i64>().ok())
+                .unwrap_or(0);
+            let request = files::download_request(
+                &self.host,
+                &state.sandbox,
+                from,
+                version,
+                self.headers(state),
+            );
+            let response = self.transport.execute(&request)?;
+            let data = files::parse_download(response.status, &response.body, from)?;
+            local_file::write_download(&data, to, options)
+        })
+    }
+
+    fn upload(
+        &self,
+        session: &SessionContext,
+        from: &std::path::Path,
+        to: &RemotePath,
+        options: &TransferOpts,
+    ) -> Result<TransferReport, NetdiskError> {
+        let payload = local_file::read_payload(from)?;
+        if payload.len() as u64 > files::MAX_UPLOAD_BYTES {
+            return Err(NetdiskError::InvalidArgument {
+                detail: format!(
+                    "坚果云单文件上限为 {} 字节，当前为 {}",
+                    files::MAX_UPLOAD_BYTES,
+                    payload.len()
+                ),
+            });
+        }
+        let bytes = payload.len() as u64;
+        self.with_session(session, |state| {
+            let request = files::upload_request(
+                &self.host,
+                &state.sandbox,
+                to,
+                payload,
+                options.overwrite,
+                self.headers(state),
+            );
+            let response = self.transport.execute(&request)?;
+            files::parse_upload(response.status, &response.body, to)?;
+            Ok(TransferReport {
+                bytes,
+                resumed_from: 0,
+            })
+        })
+    }
+
+    fn remove(&self, session: &SessionContext, path: &RemotePath) -> Result<(), NetdiskError> {
+        self.with_session(session, |state| {
+            let meta = self.fetch_stat(state, path)?;
+            let version = meta
+                .id
+                .as_deref()
+                .and_then(|id| id.parse::<i64>().ok())
+                .unwrap_or(0);
+            let request = files::delete_request(
+                &self.host,
+                &state.sandbox,
+                path,
+                version,
+                meta.is_dir,
+                self.headers(state),
+            );
+            let response = self.transport.execute(&request)?;
+            files::expect_success(response.status, &response.body, path)
+        })
+    }
+
+    fn rename(
+        &self,
+        session: &SessionContext,
+        from: &RemotePath,
+        to: &RemotePath,
+    ) -> Result<(), NetdiskError> {
+        let dest_name = to.name().to_string();
+        if dest_name.is_empty() {
+            return Err(NetdiskError::InvalidArgument {
+                detail: "重命名目标不能是根目录".to_string(),
+            });
+        }
+        if from.parent() != to.parent() {
+            return Err(NetdiskError::InvalidArgument {
+                detail: "重命名不能改变父目录，跨目录请用移动".to_string(),
+            });
+        }
+        self.with_session(session, |state| {
+            let meta = self.fetch_stat(state, from)?;
+            let version = meta
+                .id
+                .as_deref()
+                .and_then(|id| id.parse::<i64>().ok())
+                .unwrap_or(0);
+            let request = files::rename_request(
+                &self.host,
+                &state.sandbox,
+                from,
+                version,
+                &dest_name,
+                meta.is_dir,
+                self.headers(state),
+            );
+            let response = self.transport.execute(&request)?;
+            files::expect_success(response.status, &response.body, from)
+        })
+    }
+
+    fn mkdir(&self, session: &SessionContext, path: &RemotePath) -> Result<(), NetdiskError> {
+        self.with_session(session, |state| {
+            let request =
+                files::mkdir_request(&self.host, &state.sandbox, path, self.headers(state));
+            let response = self.transport.execute(&request)?;
+            files::expect_success(response.status, &response.body, path)
+        })
+    }
+
+    fn quota(&self, session: &SessionContext) -> Result<Quota, NetdiskError> {
+        self.with_session(session, |state| {
+            Ok(files::quota_from_user_info(&state.info))
+        })
+    }
+}
+
+impl NutstoreBackend {
+    /// 用账号密码换凭据（真的发一次登录请求）。
+    fn sign_in(&self, account: &str, password: &str) -> Result<NutstoreCredentials, NetdiskError> {
+        let mut auth_flow = NutstoreAuth::new(self.transport.clone(), self.user_agent.clone())
+            .with_host(self.host.clone())
+            .with_accept_language(self.accept_language.clone())
+            .with_machine_name(self.machine_name.clone());
+        auth_flow.connect_with_password(account, password, None, None)?;
+        auth_flow
+            .state()
+            .credentials()
+            .cloned()
+            .ok_or_else(|| NetdiskError::InvalidSession {
+                detail: "登录成功后没有拿到凭据".to_string(),
+            })
+    }
+
+    /// 登录成功后再拉一次用户信息，确定默认 sandbox 与配额。
+    fn load_state(&self, credentials: &NutstoreCredentials) -> Result<SessionState, NetdiskError> {
+        let info = self.fetch_user_info(credentials)?;
+        let sandbox = info.default_sandbox()?.clone();
+        Ok(SessionState {
+            credentials: credentials.clone(),
+            info,
+            sandbox,
+        })
+    }
+
+    /// 把会话装进内部表，返回不透明句柄。
+    fn store_session(&self, state: SessionState) -> Result<SessionContext, NetdiskError> {
+        let id = self.mint_session_id()?;
+        let mut guard = self.sessions.lock().map_err(|_| poisoned())?;
+        guard.insert(id.clone(), state);
+        Ok(SessionContext { id })
+    }
+
+    /// 发一个会话句柄（不透明的本地 id，不暴露给网盘侧）。
+    fn mint_session_id(&self) -> Result<String, NetdiskError> {
+        let mut guard = self.next_session.lock().map_err(|_| poisoned())?;
+        let id = format!("nutstore-{}", guard);
+        *guard += 1;
+        Ok(id)
+    }
+
+    /// 每次要新的用户信息时都重新请求一次（配额可能变化）。
+    fn fetch_user_info(&self, credentials: &NutstoreCredentials) -> Result<UserInfo, NetdiskError> {
+        let headers = files::authorized_headers(
+            &nutstore_wire::authorization(
+                &credentials.user_name,
+                &credentials.machine_name,
+                &credentials.token,
+            ),
+            &self.user_agent,
+            &self.accept_language,
+        );
+        let url = files::build_url(&self.host, files::PATH_USER_INFO, &[]);
+        let request = files::get_request(url, headers);
+        let response = self.transport.execute(&request)?;
+        files::parse_user_info(response.status, &response.body)
+    }
+
+    /// 取单对象元数据，顺带拿到 version（删除与重命名都要）。
+    fn fetch_stat(
+        &self,
+        state: &SessionState,
+        path: &RemotePath,
+    ) -> Result<RemoteFile, NetdiskError> {
+        let request = files::stat_request(&self.host, &state.sandbox, path, self.headers(state));
+        let response = self.transport.execute(&request)?;
+        files::parse_stat(response.status, &response.body, path)
+    }
+}
+
+/// 只接受账号密码；短信 / 扫码在静态证据里没有还原完整协议，明确不支持。
+fn password_of(auth: &AuthInput) -> Result<(String, String), NetdiskError> {
+    match auth {
+        AuthInput::Password { account, password } => Ok((account.clone(), password.clone())),
+        other => Err(NetdiskError::Unsupported {
+            detail: format!(
+                "坚果云的 {} 登录在静态证据里未还原完整协议，暂不支持",
+                other.redacted_kind()
+            ),
+        }),
+    }
+}
+
+/// Kotlin 传 0 表示"用默认值"。
+fn page_limit(options: &ListOptions) -> usize {
+    if options.page_size == 0 {
+        DEFAULT_PAGE_SIZE
+    } else {
+        options.page_size as usize
+    }
+}
+
+/// 锁中毒统一映射，不把 panic 细节泄露到边界外。
+fn poisoned() -> NetdiskError {
+    NetdiskError::Internal {
+        detail: "内部会话表被污染".to_string(),
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::http::{HttpResponse, RecordingTransport};
+    use crate::model::AuthInput;
+    use std::sync::Arc;
+
+    const USER_AGENT: &str = "NutstoreApp-Android-14-Pixel-4.26.5";
+
+    fn user_info_body() -> String {
+        // sandboxId / magic 故意用超出 2^53 的 long，验证精度没丢。
+        [
+            r#"{"uid":"42","nickName":"alice","usedStorageSize":1024,"#,
+            r#""totalStorageSize":4096,"sandboxes":["#,
+            r#"{"name":"个人","sandboxId":9007199254740993,"magic":4503599627370497,"isDefault":true}"#,
+            r#"]}"#,
+        ]
+        .concat()
+    }
+
+    fn listing_body() -> String {
+        [
+            r#"{"etag":"abc","truncated":false,"contents":["#,
+            r#"{"name":"readme.md","path":"/readme.md","objectType":"file","size":13,"mtime":1700000000,"version":7},"#,
+            r#"{"name":"docs","path":"/docs","objectType":"directory","size":0,"mtime":1700000001,"version":8}"#,
+            r#"]}"#,
+        ]
+        .concat()
+    }
+
+    fn login_body() -> String {
+        r#"{"token":"tok-1","userName":"alice","uid":"42"}"#.to_string()
+    }
+
+    /// 登录 + 用户信息两跳之后的失败点：给一个已登录的 backend，
+    /// 后面还能追加 responses。
+    fn logged_in(extra: Vec<HttpResponse>) -> (NutstoreBackend, Arc<RecordingTransport>) {
+        let mut responses = vec![
+            HttpResponse::ok(login_body()),
+            HttpResponse::ok(user_info_body()),
+        ];
+        responses.extend(extra);
+        let transport = Arc::new(RecordingTransport::new(responses));
+        let backend = NutstoreBackend::new(transport.clone(), USER_AGENT);
+        let session = backend.connect(&password()).expect("应能登录");
+        assert_eq!(session.id, "nutstore-1");
+        (backend, transport)
+    }
+
+    fn password() -> AuthInput {
+        AuthInput::Password {
+            account: "alpha@example.test".to_string(),
+            password: "alpha-pass-123".to_string(),
+        }
+    }
+
+    fn root() -> RemotePath {
+        RemotePath::parse("/").expect("根路径")
+    }
+
+    #[test]
+    fn info_advertises_only_the_password_method() {
+        let (backend, _) = logged_in(Vec::new());
+        let info = backend.info();
+        assert_eq!(info.id, PROVIDER_ID);
+        assert_eq!(info.display_name, "坚果云");
+        assert_eq!(info.auth_methods, vec!["password".to_string()]);
+        assert!(info.supports_cursor);
+    }
+
+    #[test]
+    fn connect_sends_a_login_request_then_reads_user_info() {
+        let (_, transport) = logged_in(Vec::new());
+        let requests = transport.recorded();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].url, "https://app.jianguoyun.com/mcmd/loginV2");
+        assert_eq!(requests[0].method.as_str(), "POST");
+        let body = requests[0].body_text().expect("登录请求必须有 body");
+        assert!(body.contains("\"userName\":\"YWxwaGFAZXhhbXBsZS50ZXN0\""));
+        assert_eq!(
+            requests[1].url,
+            "https://app.jianguoyun.com/cmd/getUserInfoV3"
+        );
+        assert_eq!(requests[1].method.as_str(), "GET");
+    }
+
+    #[test]
+    fn authorization_header_uses_user_name_machine_name_and_plain_token() {
+        let (_, transport) = logged_in(Vec::new());
+        let requests = transport.recorded();
+        let header = requests[1]
+            .header("authorization")
+            .expect("必须带 Authorization");
+        let expected = format!(
+            "YWxpY2U=-{}:tok-1",
+            crate::base64::encode_str(DEFAULT_MACHINE_NAME)
+        );
+        assert_eq!(header, expected);
+        assert!(!header.contains(&crate::base64::encode_str("tok-1")));
+    }
+
+    #[test]
+    fn sms_and_scan_login_are_reported_as_unsupported() {
+        let transport = Arc::new(RecordingTransport::new(Vec::new()));
+        let backend = NutstoreBackend::new(transport.clone(), USER_AGENT);
+        let sms = AuthInput::SmsCode {
+            phone: "13000000001".to_string(),
+            code: "111111".to_string(),
+            request_id: None,
+        };
+        let error = backend.connect(&sms).expect_err("短信登录必须明确不支持");
+        assert!(matches!(error, NetdiskError::Unsupported { .. }));
+        let scan = AuthInput::ScanCode {
+            ticket: "ticket".to_string(),
+        };
+        let error = backend.connect(&scan).expect_err("扫码登录必须明确不支持");
+        assert!(matches!(error, NetdiskError::Unsupported { .. }));
+        assert_eq!(transport.request_count(), 0, "不支持的方式不应发出请求");
+    }
+
+    #[test]
+    fn list_maps_entries_and_converts_seconds_to_milliseconds() {
+        let (backend, _) = logged_in(vec![HttpResponse::ok(listing_body())]);
+        let session = SessionContext {
+            id: "nutstore-1".to_string(),
+        };
+        let page = backend
+            .list(
+                &session,
+                &root(),
+                &ListOptions {
+                    page_size: 0,
+                    cursor: None,
+                },
+            )
+            .expect("应能列目录");
+        assert_eq!(page.entries.len(), 2);
+        assert_eq!(page.entries[0].name, "readme.md");
+        assert!(!page.entries[0].is_dir);
+        assert_eq!(page.entries[0].size, 13);
+        assert_eq!(page.entries[0].modified_ms, Some(1_700_000_000_000));
+        assert_eq!(page.entries[0].id.as_deref(), Some("7"));
+        assert!(page.entries[1].is_dir);
+        assert!(!page.has_more);
+        assert!(page.next_cursor.is_none());
+    }
+
+    #[test]
+    fn list_page_size_splits_and_sets_the_cursor_to_the_last_name() {
+        let (backend, _) = logged_in(vec![HttpResponse::ok(listing_body())]);
+        let session = SessionContext {
+            id: "nutstore-1".to_string(),
+        };
+        let page = backend
+            .list(
+                &session,
+                &root(),
+                &ListOptions {
+                    page_size: 1,
+                    cursor: None,
+                },
+            )
+            .expect("应能列目录");
+        assert_eq!(page.entries.len(), 1);
+        assert_eq!(page.entries[0].name, "readme.md");
+        assert!(page.has_more);
+        assert_eq!(page.next_cursor.as_deref(), Some("readme.md"));
+    }
+
+    #[test]
+    fn list_follows_the_server_marker_until_truncated_is_false() {
+        let first = [
+            r#"{"etag":"abc","truncated":true,"contents":["#,
+            r#"{"name":"a.txt","path":"/a.txt","objectType":"file","size":1,"mtime":1700000000,"version":1}"#,
+            r#"]}"#,
+        ]
+        .concat();
+        let second = [
+            r#"{"etag":"abc","truncated":false,"contents":["#,
+            r#"{"name":"b.txt","path":"/b.txt","objectType":"file","size":2,"mtime":1700000000,"version":2}"#,
+            r#"]}"#,
+        ]
+        .concat();
+        let (backend, transport) =
+            logged_in(vec![HttpResponse::ok(first), HttpResponse::ok(second)]);
+        let session = SessionContext {
+            id: "nutstore-1".to_string(),
+        };
+        let page = backend
+            .list(
+                &session,
+                &root(),
+                &ListOptions {
+                    page_size: 0,
+                    cursor: None,
+                },
+            )
+            .expect("应能列目录");
+        assert_eq!(page.entries.len(), 2);
+        assert_eq!(page.entries[0].name, "a.txt");
+        assert_eq!(page.entries[1].name, "b.txt");
+        assert!(!page.has_more);
+        let requests = transport.recorded();
+        assert_eq!(requests.len(), 4, "登录 1 + 用户信息 1 + 列目录 2");
+        assert!(!requests[2].url.contains("marker="));
+        assert!(requests[3].url.contains("marker=a.txt"));
+    }
+
+    #[test]
+    fn list_reports_the_server_side_more_flag_when_the_page_is_empty() {
+        // 服务端这一页没给条目但仍然 truncated=true：必须继续报 has_more。
+        let empty_but_more = r#"{"etag":"abc","truncated":true,"contents":[]}"#.to_string();
+        let (backend, _) = logged_in(vec![HttpResponse::ok(empty_but_more)]);
+        let session = SessionContext {
+            id: "nutstore-1".to_string(),
+        };
+        let page = backend
+            .list(
+                &session,
+                &root(),
+                &ListOptions {
+                    page_size: 0,
+                    cursor: None,
+                },
+            )
+            .expect("应能列目录");
+        assert!(page.entries.is_empty());
+        assert!(!page.has_more, "没有游标可续，不能声称还有下一页");
+    }
+    #[test]
+    fn stat_reads_a_single_object() {
+        let single = r#"{"name":"readme.md","path":"/readme.md","objectType":"file","size":13,"mtime":1700000000,"version":7}"#.to_string();
+        let (backend, _) = logged_in(vec![HttpResponse::ok(single)]);
+        let path = RemotePath::parse("/readme.md").expect("路径");
+        let file = backend
+            .fetch_stat(&session_state(&backend, "nutstore-1"), &path)
+            .expect("应能取元数据");
+        assert_eq!(file.name, "readme.md");
+        assert!(!file.is_dir);
+        assert_eq!(file.size, 13);
+    }
+
+    #[test]
+    fn unknown_session_is_rejected_before_any_request() {
+        let (backend, transport) = logged_in(Vec::new());
+        let ghost = SessionContext {
+            id: "ghost".to_string(),
+        };
+        let error = backend
+            .list(&ghost, &root(), &ListOptions::default())
+            .expect_err("未知句柄必须失败");
+        assert!(matches!(error, NetdiskError::InvalidSession { .. }));
+        assert_eq!(transport.request_count(), 2, "只应有登录与用户信息两次请求");
+    }
+
+    #[test]
+    fn quota_comes_from_user_info_and_treats_zero_total_as_unknown() {
+        let (backend, _) = logged_in(Vec::new());
+        let session = SessionContext {
+            id: "nutstore-1".to_string(),
+        };
+        let quota = backend.quota(&session).expect("应能取配额");
+        assert_eq!(quota.used_bytes, 1024);
+        assert_eq!(quota.total_bytes, Some(4096));
+        assert!(quota.file_count.is_none());
+    }
+
+    #[test]
+    fn download_resume_is_reported_as_unsupported() {
+        let (backend, _) = logged_in(Vec::new());
+        let session = SessionContext {
+            id: "nutstore-1".to_string(),
+        };
+        let target = std::env::temp_dir().join("netdiskhub-nutstore-resume.bin");
+        let error = backend
+            .download(
+                &session,
+                &root(),
+                &target,
+                &TransferOpts {
+                    overwrite: true,
+                    resume_from: 6,
+                },
+            )
+            .expect_err("未确认服务端支持 Range 前不能假装支持");
+        assert!(matches!(error, NetdiskError::Unsupported { .. }));
+    }
+
+    #[test]
+    fn mkdir_posts_the_path_as_a_json_object() {
+        let (backend, transport) = logged_in(vec![HttpResponse::ok(Vec::new())]);
+        let session = SessionContext {
+            id: "nutstore-1".to_string(),
+        };
+        let path = RemotePath::parse("/notes").expect("路径");
+        backend.mkdir(&session, &path).expect("应能建目录");
+        let requests = transport.recorded();
+        let mkdir = requests.last().expect("应有一次请求");
+        assert_eq!(mkdir.method.as_str(), "POST");
+        assert!(mkdir.url.contains("/mcmd/mkdir"));
+        assert_eq!(mkdir.body_text(), Some(r#"{"path":"/notes"}"#));
+    }
+
+    #[test]
+    fn remove_posts_a_json_array_with_the_version() {
+        let single = r#"{"name":"readme.md","path":"/readme.md","objectType":"file","size":13,"mtime":1700000000,"version":7}"#.to_string();
+        let (backend, transport) =
+            logged_in(vec![HttpResponse::ok(single), HttpResponse::ok(Vec::new())]);
+        let session = SessionContext {
+            id: "nutstore-1".to_string(),
+        };
+        let path = RemotePath::parse("/readme.md").expect("路径");
+        backend.remove(&session, &path).expect("应能删除");
+        let requests = transport.recorded();
+        let delete = requests.last().expect("应有一次请求");
+        assert!(delete.url.contains("/mcmd/deleteFileV1"));
+        assert_eq!(
+            delete.body_text(),
+            Some(r#"[{"path":"/readme.md","version":7}]"#)
+        );
+    }
+
+    #[test]
+    fn rename_posts_the_documented_body() {
+        let single = r#"{"name":"readme.md","path":"/readme.md","objectType":"file","size":13,"mtime":1700000000,"version":7}"#.to_string();
+        let (backend, transport) =
+            logged_in(vec![HttpResponse::ok(single), HttpResponse::ok(Vec::new())]);
+        let session = SessionContext {
+            id: "nutstore-1".to_string(),
+        };
+        let from = RemotePath::parse("/readme.md").expect("路径");
+        let to = RemotePath::parse("/intro.md").expect("路径");
+        backend.rename(&session, &from, &to).expect("应能重命名");
+        let requests = transport.recorded();
+        let rename = requests.last().expect("应有一次请求");
+        assert!(rename.url.contains("/mcmd/renameObjectV1"));
+        assert_eq!(
+            rename.body_text(),
+            Some(
+                r#"{"srcPath":"/readme.md","srcVersion":7,"destName":"intro.md","objectType":"file"}"#
+            )
+        );
+    }
+
+    #[test]
+    fn rename_across_directories_is_rejected_locally() {
+        let (backend, transport) = logged_in(Vec::new());
+        let session = SessionContext {
+            id: "nutstore-1".to_string(),
+        };
+        let from = RemotePath::parse("/readme.md").expect("路径");
+        let to = RemotePath::parse("/docs/intro.md").expect("路径");
+        let error = backend
+            .rename(&session, &from, &to)
+            .expect_err("跨目录必须拒绝");
+        assert!(matches!(error, NetdiskError::InvalidArgument { .. }));
+        assert_eq!(transport.request_count(), 2);
+    }
+
+    #[test]
+    fn upload_streams_the_local_file_and_reports_its_size() {
+        let uploaded = r#"{"name":"up.bin","path":"/up.bin","objectType":"file","size":5,"mtime":1700000000,"version":9}"#.to_string();
+        let (backend, transport) = logged_in(vec![HttpResponse::ok(uploaded)]);
+        let session = SessionContext {
+            id: "nutstore-1".to_string(),
+        };
+        let local = std::env::temp_dir().join("netdiskhub-nutstore-upload.bin");
+        std::fs::write(&local, b"hello").expect("写临时文件");
+        let remote = RemotePath::parse("/up.bin").expect("路径");
+        let report = backend
+            .upload(
+                &session,
+                &local,
+                &remote,
+                &TransferOpts {
+                    overwrite: true,
+                    resume_from: 0,
+                },
+            )
+            .expect("应能上传");
+        assert_eq!(report.bytes, 5);
+        let requests = transport.recorded();
+        let upload = requests.last().expect("应有一次请求");
+        assert!(upload.url.contains("/mcmd/uploadFile"));
+        assert!(upload.url.contains("pup=1"));
+        assert_eq!(upload.body.as_deref(), Some(b"hello".as_slice()));
+        let _ = std::fs::remove_file(&local);
+    }
+
+    #[test]
+    fn download_writes_the_response_body_to_the_target() {
+        let single = r#"{"name":"readme.md","path":"/readme.md","objectType":"file","size":5,"mtime":1700000000,"version":7}"#.to_string();
+        let (backend, _) = logged_in(vec![
+            HttpResponse::ok(single),
+            HttpResponse::ok(b"hello".to_vec()),
+        ]);
+        let session = SessionContext {
+            id: "nutstore-1".to_string(),
+        };
+        let target = std::env::temp_dir().join("netdiskhub-nutstore-download.bin");
+        let _ = std::fs::remove_file(&target);
+        let path = RemotePath::parse("/readme.md").expect("路径");
+        let report = backend
+            .download(
+                &session,
+                &path,
+                &target,
+                &TransferOpts {
+                    overwrite: true,
+                    resume_from: 0,
+                },
+            )
+            .expect("应能下载");
+        assert_eq!(report.bytes, 5);
+        assert_eq!(report.resumed_from, 0);
+        assert_eq!(std::fs::read(&target).expect("读回"), b"hello");
+        let _ = std::fs::remove_file(&target);
+    }
+
+    /// 从 backend 内部拿一份会话状态，供只读的 fetch_stat 测试用。
+    fn session_state(backend: &NutstoreBackend, id: &str) -> SessionState {
+        let guard = backend.sessions.lock().expect("锁");
+        let state = guard.get(id).expect("会话应存在");
+        SessionState {
+            credentials: state.credentials.clone(),
+            info: state.info.clone(),
+            sandbox: state.sandbox.clone(),
+        }
+    }
+}

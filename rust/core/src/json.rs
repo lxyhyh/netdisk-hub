@@ -19,6 +19,11 @@ use std::fmt;
 pub enum Json {
     Null,
     Bool(bool),
+    /// 64 位整数原样保留。
+    ///
+    /// 坚果云的 sandboxId / magic / size / mtime / version 都是 Java long，
+    /// 走 f64 会在超过 2^53 后丢精度，拼 sndId / sndMagic 时会给出错误的十六进制。
+    Int(i64),
     Number(f64),
     String(String),
     Array(Vec<Json>),
@@ -113,7 +118,8 @@ impl Json {
     /// 整数值；小数返回 None，避免悄悄截断。
     pub fn as_i64(&self) -> Option<i64> {
         match self {
-            Self::Number(value) if value.fract() == 0.0 => Some(*value as i64),
+            Self::Int(value) => Some(*value),
+            Self::Number(value) => integral(*value),
             _ => None,
         }
     }
@@ -167,6 +173,37 @@ const ESCAPE_TABLE: [(char, &str); 5] = [
     ('\r', "\\r"),
     ('\t', "\\t"),
 ];
+
+/// 把 JSON 数字字面量分类成整数或浮点。
+///
+/// 没有小数部分、没有指数、且能塞进 i64 的字面量一律保留成整数变体，
+/// 避免 Java long（坚果云的 sandboxId / magic / size / mtime / version）
+/// 经 f64 走一圈后丢精度。
+fn classify_number(text: &str) -> Option<Json> {
+    if is_integer_literal(text)
+        && let Ok(value) = text.parse::<i64>()
+    {
+        return Some(Json::Int(value));
+    }
+    text.parse::<f64>().ok().map(Json::Number)
+}
+
+/// 字面量是否是纯整数写法（可选负号 + 十进制数字）。
+fn is_integer_literal(text: &str) -> bool {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// 浮点数恰好落在整数格点上时转成 i64；小数返回 None，避免悄悄截断。
+fn integral(value: f64) -> Option<i64> {
+    if value.fract() != 0.0 {
+        return None;
+    }
+    if value > i64::MAX as f64 || value < i64::MIN as f64 {
+        return None;
+    }
+    Some(value as i64)
+}
 
 /// 查表取转义序列。
 fn simple_json_escape(ch: char) -> Option<&'static str> {
@@ -464,9 +501,7 @@ impl Parser {
         self.skip_exponent(bytes);
         let text =
             std::str::from_utf8(&bytes[start..self.pos]).map_err(|_| self.error("数字非法"))?;
-        text.parse::<f64>()
-            .map(Json::Number)
-            .map_err(|_| self.error("数字非法"))
+        classify_number(text).ok_or_else(|| self.error("数字非法"))
     }
 
     fn skip_minus(&mut self, bytes: &[u8]) {
@@ -580,6 +615,25 @@ mod tests {
         assert_eq!(items[1].as_i64(), Some(-1));
         assert_eq!(items[2].as_i64(), None);
         assert_eq!(items[3].as_i64(), Some(1000));
+    }
+
+    #[test]
+    fn keeps_sixty_four_bit_integers_exact() {
+        // 坚果云的 sandboxId / magic / size / mtime / version 都是 Java long，
+        // 超过 2^53 后经 f64 会丢精度，这里锁死精度。
+        let value = parse("[1793578471234567890,-9223372036854775808,9007199254740993]")
+            .expect("应解析成功");
+        let items = value.as_array().expect("应是数组");
+        assert_eq!(items[0].as_i64(), Some(1793578471234567890));
+        assert_eq!(items[1].as_i64(), Some(i64::MIN));
+        assert_eq!(items[2].as_i64(), Some(9007199254740993));
+    }
+
+    #[test]
+    fn integers_beyond_sixty_four_bits_degrade_to_float() {
+        let value = parse("[123456789012345678901234567890]").expect("应解析成功");
+        let items = value.as_array().expect("应是数组");
+        assert_eq!(items[0].as_i64(), None);
     }
 
     #[test]

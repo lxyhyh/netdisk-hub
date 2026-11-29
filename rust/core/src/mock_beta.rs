@@ -156,7 +156,7 @@ impl ProviderBackend for MockBeta {
     ) -> Result<TransferReport, NetdiskError> {
         self.ensure_session(session)?;
         let data = self.fs.lock().unwrap().read_all(from)?;
-        crate::mock_common::write_download(&data, to, options)
+        crate::local_file::write_download(&data, to, options)
     }
 
     fn upload(

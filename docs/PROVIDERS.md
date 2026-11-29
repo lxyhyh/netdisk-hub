@@ -379,3 +379,39 @@ T-006 对百度做了深度静态取证，结论由「需攻关」改为「**原
 **对 §3 矩阵的影响**：百度一行仍计「原生登录可行」，因为**核心认证算法可复刻**；但必须同时注明「`zid` 只能取兜底值，服务端是否接受待动态验证」，**不得**再写成「完全不依赖 native」。该条件性风险登记为 `docs/RISKS.md` R33。
 
 **对 Go/No-Go 的口径影响**：坚果云不涉及 native；百度现在有一条「取值依赖 native、只能发兜底值」的**条件性风险**。重跑 Go/No-Go 时须把这条写进判据，否则两家仍不是同一把尺子量的。**本轮不重跑 T-005，不锁定 MVP。**
+
+### 6.11 T-201 实现进展（2026-11-29，坚果云 Adapter 离线落地）
+
+> 本节只记**代码实现状态**，不改 §2 能力矩阵与 §3 登录判定的结论口径。
+> 详细验收与未验证清单见 `docs/TASKS.md` 的 T-201 任务卡。
+
+**已落地的部分（Rust，未注册进 Provider 列表）**
+
+| 项 | 状态 | 证据位置 |
+|---|---|---|
+| 账号密码登录 | 已实现 | `rust/core/src/nutstore_auth.rs` + `nutstore_backend.rs::sign_in` |
+| 短信 / 扫码登录 | **明确 Unsupported**（协议未还原，不猜） | `nutstore_backend.rs::password_of` |
+| 列目录 / 分页 | 已实现 | `nutstore_files.rs::metadata_request` + `nutstore_backend.rs::list_paged` |
+| 单对象元数据 | 已实现 | `nutstore_files.rs::parse_stat` |
+| 下载 | 已实现（**不做续传**） | `nutstore_files.rs::download_request` |
+| 上传 | 已实现（裸字节流，无分片） | `nutstore_files.rs::upload_request` |
+| 删除 / 重命名 / 新建文件夹 | 已实现 | `nutstore_files.rs` 对应 `*_request` |
+| 配额 | 已实现（复用 `getUserInfoV3`） | `nutstore_files.rs::quota_from_user_info` |
+| 离线单测 | 104 个 Rust 单测全绿，CRAP 259 函数 0 超阈值 | `cargo test --workspace --locked` |
+
+**两处协议修正（推翻了本文早前记录）**
+
+| 项 | 早前记录 | 实测 |
+|---|---|---|
+| Authorization | `<B64(token)>-<B64(uid)>:<userName>` | **`<B64(userName)>-<B64(machineName)>:<token>`**，token 明文（`connection/i.java:1291-1293` + `zl.java:177-198` + `utils/y.java:124-126`） |
+| 列目录端点 | `GET /mcmd/getDirV1` | **`GET /mcmd/getMetaData?list=true`**（`connection/i.java:268-303` → `w.java:438-452`）；`getDirV1` 分支全仓无直接调用点 |
+
+**明确没有做的事**
+
+- **没有注册进 `provider_ids()` / `NetdiskClient::new`**：Rust 侧尚无真实 `HttpTransport` 实现，注册后真机上每次 `connect` 必然失败；注册是独立的一步。
+- **没有发过任何真实请求**，也没有使用真实账号或凭据。
+- **没有改任何 Kotlin 代码**，因此 §2 的「UI 层薄」验收口径未受影响。
+- **服务端行为一律仍是未验证**：所有实现只证明「请求按静态证据构造、响应按静态证据解析」，不证明服务端接受。
+
+**对 §3 登录判定的影响**：**无**。坚果云仍记「原生登录可行（静态可行，动态未验证）」；
+本次只是把该判定落成了可测代码，没有新增任何关于服务端接受度的证据。

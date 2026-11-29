@@ -178,15 +178,21 @@ pub fn user_agent(os_release: &str, device_model: &str, app_version: &str) -> St
 
 /// 构造 Authorization 头。
 ///
-/// 格式 `Base64(token)-Base64(uid):userName`，uid 与 token 都做 Base64，
-/// userName 明文。证据：HttpConfig.getAuthorization 的 String.format("%s-%s:%s", ...)，
-/// 前两个实参走 utils.y.H（Base64），第三个直接拼。
-pub fn authorization(token: &str, uid: &str, user_name: &str) -> String {
+/// 格式 `Base64(userName)-Base64(machineName):token`：前两段走 Base64，
+/// 第三段是 token 明文。
+///
+/// 证据（静态读取反编译产物）：`connection/i.java:1291-1293` 的 `h()`
+/// 返回 `utils.y.H(zl.E()) + "-" + utils.y.H(zl.d()) + ":" + zl.H()`；
+/// `zl.E()` 是 userName（`zl.java:177-182`，为空才回落 login_name），
+/// `zl.d()` 是 machine_name（`zl.java:188-190`），
+/// `zl.H()` 是 token（`zl.java:196-198`），`utils.y.H` 是标准 Base64
+/// （`utils/y.java:124-126`）。
+pub fn authorization(user_name: &str, machine_name: &str, token: &str) -> String {
     format!(
         "{}-{}:{}",
-        base64::encode_str(token),
-        base64::encode_str(uid),
-        user_name
+        base64::encode_str(user_name),
+        base64::encode_str(machine_name),
+        token
     )
 }
 
@@ -267,7 +273,7 @@ fn envelope_kind(code: &str) -> Option<Envelope> {
 }
 
 /// 从响应体里取错误信封的两个字段。信封缺失时两者都是空串。
-fn error_envelope(text: &str) -> (String, String) {
+pub(crate) fn error_envelope(text: &str) -> (String, String) {
     let Ok(parsed) = json::parse(text) else {
         return (String::new(), String::new());
     };
@@ -316,7 +322,7 @@ const FALLBACK_MESSAGES: [&str; 6] = [
 ///
 /// 错误信封字段来自 RequestException.ErrorDetail.injectJson：errorCode / detailMsg / payload。
 /// 错误码常量来自 RequestException（ACCOUNT_EXPIRED 等）。
-fn map_error_response(status: u16, text: &str) -> NetdiskError {
+pub(crate) fn map_error_response(status: u16, text: &str) -> NetdiskError {
     let (code, detail) = error_envelope(text);
     if code.is_empty() {
         return NetdiskError::Internal {
@@ -331,7 +337,7 @@ fn map_error_response(status: u16, text: &str) -> NetdiskError {
     }
 }
 
-fn describe(code: &str, detail: &str, fallback: &str) -> String {
+pub(crate) fn describe(code: &str, detail: &str, fallback: &str) -> String {
     if detail.is_empty() {
         format!("{fallback}（{code}）")
     } else {
@@ -402,9 +408,20 @@ mod tests {
 
     #[test]
     fn authorization_matches_client_format() {
-        // Base64("tok")="dG9r"；Base64("42")="NDI="（2 字节补一个 =）。
-        // uid 与 token 都带填充，userName 明文。
-        assert_eq!(authorization("tok", "42", "alice"), "dG9r-NDI=:alice");
+        // Base64("alice")="YWxpY2U="；Base64("machine-1")="bWFjaGluZS0x"；
+        // 第三段是 token 明文，不做 Base64。
+        assert_eq!(
+            authorization("alice", "machine-1", "tok"),
+            "YWxpY2U=-bWFjaGluZS0x:tok"
+        );
+    }
+
+    #[test]
+    fn authorization_keeps_the_token_in_plain_text() {
+        // token 若被 Base64 会变成 dG9r；这里锁死它原样出现。
+        let header = authorization("alice", "machine-1", "tok");
+        assert!(header.ends_with(":tok"));
+        assert!(!header.contains("dG9r"));
     }
 
     #[test]

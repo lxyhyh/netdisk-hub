@@ -4,6 +4,56 @@
 
 ## [未发布]
 
+### T-201 坚果云原生登录与文件操作离线实现（2026-11-29）
+
+**结论：坚果云 Adapter 的登录与九项文件操作已按官方客户端协议在 Rust 落地，104 个 Rust 单测全绿、CRAP 259 个函数 0 个超阈值。全程离线——只用假 HTTP 传输回放脱敏固定响应，未联网、未使用真实账号、未记录真实凭据；Adapter 未注册进 `provider_ids()`，服务端行为一律仍是未验证。**
+
+#### 新增
+
+- `rust/core/src/local_file.rs`：从 `mock_common.rs` 抽出的本地文件读写（`write_download` 落盘、`read_payload` 读盘），两个 Mock 与坚果云 Adapter 共用
+- `rust/core/src/nutstore_files.rs`：坚果云文件接口 wire 层，含请求构造（列目录 / 单对象 / 下载 / 上传 / 删除 / 重命名 / 新建文件夹 / 用户信息）、响应解析、以及 11 个文件语义错误码到统一错误类型的映射
+- `rust/core/src/nutstore_backend.rs`：`ProviderBackend` 的坚果云实现，九项操作（`info` / `connect` / `list` / `download` / `upload` / `remove` / `rename` / `mkdir` / `quota`）与用户信息 / 单对象元数据两个内部跳转
+- `docs/TASKS.md` 新增 T-201 任务卡（目标 / 实现边界 / 新增文件 / 两处协议修正 / 已实现操作表 / 明确不做 / 验收 / 尚未验证）
+- `docs/PROVIDERS.md` 新增 §6.11（只记实现状态，不改能力矩阵与登录判定口径）
+
+#### 修改
+
+- `rust/core/src/json.rs`：`Json` 增加 `Int(i64)` 变体。坚果云的 `sandboxId` / `magic` / `size` / `mtime` / `version` 都是 Java long，原先统一走 `Number(f64)`，超过 2^53 会丢精度，拼 `sndId` / `sndMagic` 的十六进制时会给出错误的 id。新增 `classify_number` / `is_integer_literal` / `integral` 与两条精度测试（`9007199254740993`、`i64::MAX`）
+- `rust/core/src/nutstore_wire.rs`：**Authorization 语义修正**。旧实现产出 `Base64(token)-Base64(uid):userName`，真实客户端是 `Base64(userName)-Base64(machineName):token`（token 明文不参与 Base64）。依据 `connection/i.java:1291-1293` + `zl.java:177-198` + `utils/y.java:124-126`；签名改为 `authorization(user_name, machine_name, token)` 并加两条断言锁死
+- `rust/core/src/nutstore_auth.rs`：`NutstoreCredentials` 增加 `machine_name` 字段，`authorization_header()` 改按修正后的语义构造；新增 `DEFAULT_MACHINE_NAME = "netdiskhub-android"`（官方生成算法全仓只见到读取与清空、没有写入点，属待确认，这里用固定可辨识值而不伪装官方客户端）
+- `rust/core/src/mock_common.rs` / `mock_alpha.rs` / `mock_beta.rs`：本地文件读写改为复用 `local_file`
+- `rust/core/src/lib.rs`：注册 `local_file` / `nutstore_files` / `nutstore_backend` 三个模块
+- `scripts/verify-rust-tests.py`：`MIN_PASSED` 67 → **104**
+- `docs/API_FACTS.md`：坚果云登录第 3 项 Authorization 字段口径修正；文件接口表「列目录」行由 `getDirV1` 改为 `getMetaData?list=true` 并加修正说明块
+
+#### 两处协议修正（推翻早前记录）
+
+| 项 | 早前记录 | 实测 |
+|---|---|---|
+| Authorization | `<B64(token)>-<B64(uid)>:<userName>` | **`<B64(userName)>-<B64(machineName)>:<token>`**，token 明文 |
+| 列目录端点 | `GET /mcmd/getDirV1` | **`GET /mcmd/getMetaData?list=true`**；`getDirV1` 分支全仓无直接调用点 |
+
+#### 明确不做
+
+- **未注册进 `provider_ids()` / `NetdiskClient::new`**：Rust 侧尚无真实 `HttpTransport` 实现，注册后真机上每次 `connect` 必然失败；且会连带改动 `UniffiRuntimeTest.kt:83` 与 `ProviderUseCasesTest.kt:55` 的 `listOf("mock-alpha","mock-beta")` 断言。注册是独立的一步
+- **短信 / 扫码登录**：静态证据里协议未还原完整，明确返回 `Unsupported`，不猜
+- **断点续传**：客户端没有 Range 实现（只有错误码 `RangeNotSatisfied`），服务端是否接受待确认，`resume_from > 0` 时明确 `Unsupported`
+- **搜索 / 移动 / 复制 / 历史版本**：不在 T-201 范围内
+- **未改任何 Kotlin 代码、未新增第三方依赖、未改 Gradle 与 workflow**
+
+#### 测试与门禁（本机实测，非 CI 证据）
+
+- `cargo test --workspace --locked`：**104 passed / 0 failed / 0 ignored**（67 → 104）
+- `cargo clippy --workspace --locked --all-targets -- -D warnings`：零告警
+- `cargo fmt --all -- --check`：干净
+- CRAP：**259 个函数，0 个超阈值 6**（重构过 4 处：`map_file_error` / `FileFault::fallback` / `connect` / `list_paged` 拆成 `to_error` / `fallback` / `password_of` / `sign_in` / `mint_session_id` / `fetch_listing` / `page_is_complete` / `too_many_pages`）
+
+#### 说明
+
+- **本轮没有任何 CI 证据**：改动尚未提交，`docs-only` 与 Rust 改动的 CI 结果要等 push 后才产生
+- **服务端行为一律未验证**：所有结论都来自静态读码，没有一次真实请求；本记录不构成「坚果云可用」的证据
+- **未处理的错误码**：37 个错误码只映射了 11 个到文件语义，其余退回登录那套通用映射
+- **上传是否真无分片**：`checkBlockV1` 等五个分片接口在官方客户端里是死代码，但服务端是否接受单请求大文件上传未验证
 ### T-005R MVP 准入重评（2026-11-29）
 
 **结论：可行集合从 1 个（坚果云）增加到 2 个（坚果云 + 百度网盘），Go 判据「可行集合 ≥ 2」成立，判定 Go。判据一个字没改，分子变化全部来自 T-006 系列把百度从「需攻关」改判为「原生登录可行」。T-005 的历史 No-Go 原样保留，MVP 未锁定，`docs/SCOPE.md` 未改，等用户审核。**

@@ -17,6 +17,13 @@ use crate::http::{HttpRequest, HttpResponse, HttpTransport};
 use crate::model::AuthInput;
 use crate::nutstore_wire::{self, CaptchaTicket, LoginRequest, LoginResponse};
 
+/// 默认设备名。
+///
+/// 客户端把 machine_name 存进本地库（dao/x.java:14，键名 machine_name），
+/// 生成算法在静态证据里没有定位到（全仓只见到读取与清空，没有写入点），
+/// 属于**待确认**。这里用一个固定、可辨识的自有标识，避免伪装成官方客户端设备。
+pub const DEFAULT_MACHINE_NAME: &str = "netdiskhub-android";
+
 /// 认证后的会话凭据。
 ///
 /// **不实现 `Debug` 派生**：见下面手写的 `Debug`，token 只显示长度。
@@ -25,6 +32,11 @@ pub struct NutstoreCredentials {
     pub token: String,
     pub user_name: String,
     pub uid: String,
+    /// 客户端自己生成的设备名，服务端只用它做展示与并发冲突提示。
+    ///
+    /// 它参与 Authorization 前两段的 Base64（见 nutstore_wire::authorization），
+    /// 因此必须随凭据一起保存，不能登录后丢掉。
+    pub machine_name: String,
 }
 
 impl fmt::Debug for NutstoreCredentials {
@@ -32,6 +44,7 @@ impl fmt::Debug for NutstoreCredentials {
         f.debug_struct("NutstoreCredentials")
             .field("user_name", &self.user_name)
             .field("uid", &self.uid)
+            .field("machine_name", &self.machine_name)
             .field("token_len", &self.token.len())
             .finish_non_exhaustive()
     }
@@ -67,6 +80,7 @@ pub struct NutstoreAuth {
     host: String,
     user_agent: String,
     accept_language: String,
+    machine_name: String,
     state: AuthState,
 }
 
@@ -78,8 +92,15 @@ impl NutstoreAuth {
             host: nutstore_wire::DEFAULT_HOST.to_string(),
             user_agent: user_agent.into(),
             accept_language: "zh_CN".to_string(),
+            machine_name: DEFAULT_MACHINE_NAME.to_string(),
             state: AuthState::Anonymous,
         }
+    }
+
+    /// 覆盖设备名（参与 Authorization 的 Base64）。
+    pub fn with_machine_name(mut self, machine_name: impl Into<String>) -> Self {
+        self.machine_name = machine_name.into();
+        self
     }
 
     /// 覆盖服务地址（企业版/自建域名场景；默认 app.jianguoyun.com）。
@@ -153,6 +174,7 @@ impl NutstoreAuth {
                 parsed.user_name
             },
             uid: parsed.uid,
+            machine_name: self.machine_name.clone(),
         });
         Ok(())
     }
@@ -166,9 +188,9 @@ impl NutstoreAuth {
                 detail: "尚未登录".to_string(),
             })?;
         Ok(nutstore_wire::authorization(
-            &creds.token,
-            &creds.uid,
             &creds.user_name,
+            &creds.machine_name,
+            &creds.token,
         ))
     }
 
@@ -217,9 +239,14 @@ mod tests {
         )]);
         auth.connect_with_password("alice@example.test", "alpha-pass-123", None, None)
             .expect("登录应成功");
+        // Base64("alice")="YWxpY2U="；machine_name 默认是 DEFAULT_MACHINE_NAME；
+        // token 明文出现在冒号后。
         assert_eq!(
             auth.authorization_header().expect("应能构造"),
-            "dG9rLTE=-NDI=:alice"
+            format!(
+                "YWxpY2U=-{}:tok-1",
+                crate::base64::encode_str(DEFAULT_MACHINE_NAME)
+            )
         );
     }
 
@@ -319,6 +346,7 @@ mod tests {
             token: "super-secret-token-value".to_string(),
             user_name: "alice".to_string(),
             uid: "42".to_string(),
+            machine_name: "machine-1".to_string(),
         };
         let rendered = format!("{creds:?}");
         assert!(!rendered.contains("super-secret-token-value"), "{rendered}");

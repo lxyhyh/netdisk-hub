@@ -231,7 +231,7 @@
 
 1. 登录类型：**账号密码**（主路径）；另有验证码 / 二次验证（`tfPasscode`）分支
 2. 是否可在 APP 内原生完成：**是**。`LoginActivity.java:306` / `:375` → presenter `v2/ui/login/m.java:21` → `v2/ui/login/o.java:35` → `connection/i.java:38-43` → `connection/o.java` 发 HTTP，全链无 WebView
-3. 会话换取方式：**官方客户端接口** `POST /mcmd/loginV2`（常量 `connection/w.java:11`，构造 `:171-196`），body 为 JSON 9 字段 `userName` / `password` / `tfPasscode` / `custom_ticket` / `exp` / `sig` / `reusable` / `ticket` / `randstr`；响应 `token` / `uid` / `username`（`NutstoreRequestHelper$LoginSignupResponse.java:5-7`、`:12-14`），落库 `ja.java:30-60`，后续请求带 `Authorization: <B64(token)>-<B64(uid)>:<userName>`（`HttpConfig.java:36-43`）
+3. 会话换取方式：**官方客户端接口** `POST /mcmd/loginV2`（常量 `connection/w.java:11`，构造 `:171-196`），body 为 JSON 9 字段 `userName` / `password` / `tfPasscode` / `custom_ticket` / `exp` / `sig` / `reusable` / `ticket` / `randstr`；响应 `token` / `uid` / `username`（`NutstoreRequestHelper$LoginSignupResponse.java:5-7`、`:12-14`），落库 `ja.java:30-60`，后续请求带 `Authorization: <B64(userName)>-<B64(machineName)>:<token>`（**token 不参与 Base64**；依据 `connection/i.java:1291-1293` + `zl.java:177-198` + `utils/y.java:124-126`，与 `v2/data/remote/api/HttpConfig.java:36-43` 实参顺序一致）
 4. 是否需要 OAuth 或 WebView 才能完成：**否**（`grep -rn 'WebView|loadUrl|oauth|OAuth' .../v2/ui/login/` → 0 命中）
 5. 扫码登录 token 来源：**未发现扫码登录**（已搜 `NutstoreApi.java` 全部注解、`w.java` 全部常量、全包 `qr`/`QrCode`/`scan`）
 6. token 刷新机制：**无**。无 refresh 接口、无定时刷新；失效由 `AccountExpired` 错误码跳登录页
@@ -251,7 +251,7 @@
 
 | 功能 | 方法 | 路径 | 关键参数 | 定位 |
 |---|---|---|---|---|
-| 列目录 | GET | `/mcmd/getDirV1` | sndId, sndMagic, path | `connection/w.java:74`（常量）、`:412-422`（构造） |
+| 列目录 | GET | `/mcmd/getMetaData?list=true` | sndId, sndMagic, path, list, etag, marker | `connection/i.java:268-303` → `w.java:438-452`（**UI 实际调用链**） |
 | 单对象元数据 | GET | `/mcmd/getMetaData` | sndId, sndMagic, path, list, etag, marker | `w.java:32`、`:424-453` |
 | 下载 | GET | `/mcmd/getFile` | sndId, sndMagic, path, version | `w.java:76`、`:400-410` |
 | 上传 | POST | `/mcmd/uploadFile` | sndId, sndMagic, path, pup（可选） | `w.java:23`、`:488-503` |
@@ -262,6 +262,9 @@
 | 建目录 | POST | `/mcmd/mkdir` | PathInternal{path} | `w.java:68` |
 | 搜索 | GET | `/cmd/search/run` | sandbox, dir, all, keys, ft | `w.java:80`、`:841-857` |
 | 用户信息 / 沙箱 | GET | `/cmd/getUserInfoV3` | （5xx 回退 V2） | `connection/i.java:659-666` |
+
+> **2026-11-29 修正（T-201 实现时发现）**：列目录在 UI 链路里走的是 `getMetaData?list=true`，不是 `getDirV1`；
+> `connection/w.java:409-420` 的 `getDirV1` 分支全仓无直接调用点。单对象元数据是同一端点 `list=false`。
 
 **核心约定（已验证，静态）**：所有文件类接口都必须带 `@Query("sndId")` 与 `@Query("sndMagic")`，
 值分别为 `Long.toHexString(sandboxId)` / `Long.toHexString(magic)`（`HttpConfig.java:45-51`），

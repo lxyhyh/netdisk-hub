@@ -22,6 +22,7 @@
 | T-102 | 实现 MockProvider（两个假 Adapter 验证 seam） | 1 | **已完成** |
 | T-103 | Kotlin UseCase 层与契约测试 | 1 | **已完成** |
 | T-104 | CRAP ≤6 与 lint / typecheck / test 门禁接入 | 1 | **已完成** |
+| T-201 | 坚果云原生登录与文件操作离线实现 | 2 | **离线实现完成，未注册进 Provider 列表** |
 
 **编号规则**
 
@@ -1755,6 +1756,116 @@ commit `5b08161` 为把 CRAP 压到 ≤6 而拆分函数时，顺手改写了三
 - **lint 目前只有 AGP 内置 lint**：detekt / ktlint 未引入（新依赖需先走 ADR）
 
 ---
+## T-201（阶段2）：坚果云原生登录与文件操作离线实现
+
+**阶段**：阶段2
+**状态**：**离线实现完成，未注册进 Provider 列表**（2026-11-29）
+**依赖**：T-101（统一 Provider 接口）、T-102（MockProvider 验证 seam）、T-005R（准入判定 Go）
+**优先级**：阶段 2 的第一家网盘
+
+### 目标
+
+用坚果云作为第一家真实网盘，把「登录 + 文件操作」按官方客户端协议在 Rust Provider
+Adapter 里实现出来，验证 T-101 的深接口在真实协议上是否成立。
+
+**本任务不联网**：所有协议细节只依据仓库内既有 APK 静态证据与 `docs/API_FACTS.md`，
+用可控的假 HTTP 传输回放脱敏固定响应做离线验证。
+
+### 实现边界（来自任务书）
+
+| 约束 | 落地方式 |
+|---|---|
+| 协议全在 Rust Provider Adapter | 请求构造 / 响应解析 / 错误映射 / 认证状态全部在 `rust/core/src/nutstore_*.rs` |
+| Kotlin 不得出现坚果云专有字段 | 本任务未改任何 Kotlin 文件 |
+| 保持 UniFFI 接口与不透明 Session | 未新增导出方法；`Session` 仍是句柄对象 |
+| 优先补可离线测试的部分 | 请求构造 / 响应解析 / 错误映射 / 认证状态管理，全部有单测 |
+| 用假传输而不是真实账号 | `RecordingTransport` 回放固定响应，无真实请求 |
+| 不把未知写成事实 | 短信 / 扫码登录明确 `Unsupported`；下载续传明确 `Unsupported` |
+| 不用 OAuth / WebView / cookie 提取 | 只有 `/mcmd/loginV2` 账号密码一条路径 |
+
+### 新增文件
+
+| 文件 | 行数 | 内容 |
+|---|---:|---|
+| `rust/core/src/local_file.rs` | 60 | 从 `mock_common.rs` 抽出的本地文件读写（下载落盘 / 上传读盘） |
+| `rust/core/src/nutstore_files.rs` | 约 850 | 文件接口 wire 层：请求构造、响应解析、错误码映射 |
+| `rust/core/src/nutstore_backend.rs` | 约 800 | `ProviderBackend` 实现（九项操作）+ 离线测试 |
+
+既有文件改动：`json.rs`（新增 `Json::Int(i64)`，保住 64 位整数精度）、
+`nutstore_wire.rs`（Authorization 语义修正）、`nutstore_auth.rs`（凭据增加 `machine_name`）、
+`mock_common.rs` / `mock_alpha.rs` / `mock_beta.rs`（改为复用 `local_file`）、
+`lib.rs`（注册三个新模块）。
+
+### 两处必须记下的协议修正
+
+**1. Authorization 头的语义此前实现错了。**
+
+旧实现是 `Base64(token)-Base64(uid):userName`，真实客户端（`connection/i.java:1291-1293`）是
+`Base64(userName) + "-" + Base64(machineName) + ":" + token`，**token 是明文不参与 Base64**。
+依据：`zl.java:177-182` 的 `E()` 返回 userName（为空回落 login_name）、`zl.java:188-190` 的 `d()`
+返回 machine_name、`zl.java:196-198` 的 `H()` 返回 token、`utils/y.java:124-126` 的 `H()` 是标准 Base64。
+已按此改写并加两条断言锁死（`authorization_matches_client_format`、`authorization_keeps_the_token_in_plain_text`）。
+
+**2. 列目录的端点此前文档写的是 `getDirV1`，UI 实际走 `getMetaData?list=true`。**
+
+`connection/i.java:268-303` → `connection/w.java:438-452`（5 参重载）→ 端点常量 `O = "/mcmd/getMetaData"`，
+query 带 `sndId` / `sndMagic` / `path` / `list=true` / 可选 `etag` / 可选 `marker`；`list=false` 取单个对象。
+`connection/w.java:409-420` 的 `getDirV1` 分支在 UI 链路里**不被直接调用**。本实现按实际调用链走 `getMetaData`。
+
+### 为什么需要 `Json::Int(i64)`
+
+坚果云的 `sandboxId` / `magic` / `size` / `mtime` / `version` 都是 Java long，
+原先统一走 `Json::Number(f64)`，超过 2^53 会丢精度，拼 `sndId` / `sndMagic` 的十六进制时会给出错误的 id。
+现在整数走 `Json::Int(i64)`，只有带小数点或指数的才转 f64。测试用 `9007199254740993`（2^53+1）与 `i64::MAX` 锁死。
+
+### 已实现的操作
+
+| 操作 | 端点 | 关键点 |
+|---|---|---|
+| `info` | 无 | `display_name="坚果云"`，`auth_methods=["password"]`，`supports_cursor=true` |
+| `connect` | `POST /mcmd/loginV2` → `GET /cmd/getUserInfoV3` | 只有账号密码；短信 / 扫码 → `Unsupported` |
+| `list` | `GET /mcmd/getMetaData?list=true` | `marker` 续页直到 `truncated=false`，再按 `page_size` 切页 |
+| `stat` | `GET /mcmd/getMetaData?list=false` | 单对象；缺 `objectType` 报 `Internal` |
+| `download` | `GET /mcmd/getFile` | 先 `stat` 拿 `version`；`resume_from>0` → `Unsupported` |
+| `upload` | `POST /mcmd/uploadFile` | 裸字节流不是 multipart；`overwrite` 时带 `pup=1`；硬限 524288000 B |
+| `remove` | `POST /mcmd/deleteFileV1` 或 `deleteDirV1` | body 是 **JSON 数组** `[{path, version}]` |
+| `rename` | `POST /mcmd/renameObjectV1` | `{srcPath, srcVersion, destName, objectType}`；跨目录本地就拒 |
+| `mkdir` | `POST /mcmd/mkdir` | body `{path}` |
+| `quota` | 复用 `getUserInfoV3` 的 `usedStorageSize` / `totalStorageSize` | `total` 为 0 当未知（`None`） |
+
+### 明确不做的事
+
+- **不注册进 `provider_ids()` 与 `NetdiskClient::new`**：Rust 侧还没有真实 `HttpTransport` 实现，
+  注册出来的 client 在真机上每次 `connect` 都会失败，且会连带改动 `UniffiRuntimeTest.kt:83` 与
+  `ProviderUseCasesTest.kt:55` 的 `listOf("mock-alpha","mock-beta")` 断言。注册是独立的一步。
+- **不实现短信 / 扫码登录**：静态证据里协议未还原完整，明确 `Unsupported` 而不是猜。
+- **不实现断点续传**：客户端没有 Range 实现（只有错误码 `RangeNotSatisfied`），服务端是否接受待确认。
+- **不实现搜索 / 移动 / 复制 / 历史版本**：不在 T-201 范围内。
+- **不发任何真实请求**，不提交任何真实凭据。
+
+### 验收
+
+- [x] 登录只用 `/mcmd/loginV2` 账号密码一条路径，无 OAuth / WebView / cookie
+- [x] 九项 `ProviderBackend` 操作全部有实现（`info` / `connect` / `list` / `download` / `upload` / `remove` / `rename` / `mkdir` / `quota`）
+- [x] 每个操作都有离线单测，测试只用 `RecordingTransport` 回放固定响应
+- [x] `cargo test --workspace --locked` 全绿（**104 passed**，原 67 → 104）
+- [x] `cargo clippy --workspace --locked --all-targets -- -D warnings` 零告警
+- [x] `cargo fmt --all -- --check` 干净
+- [x] CRAP 全部 ≤ 6（**259 个函数，0 个超阈值**）
+- [x] 未改任何 Kotlin 生产代码、未新增第三方依赖、未改 Gradle / workflow
+- [x] 未联网、未使用真实账号、未记录真实凭据
+
+### 尚未验证（不能当成已验证）
+
+- **服务端行为一律未验证**：所有结论都来自静态读码，没有一次真实请求。
+- **`machine_name` 的生成算法未定位**：客户端把它存本地库（`dao/x.java:14`），全仓只见到读取与清空，
+  没有写入点。本实现用固定可辨识值 `netdiskhub-android`，不伪装成官方客户端。
+- **上传是否真的无分片**：`checkBlockV1` 等五个分片接口在官方客户端里是死代码（无调用点），
+  但服务端是否接受单请求大文件上传未验证。
+- **`pup=1` 的确切语义**：静态证据只显示它是上传的覆盖开关，服务端如何解释未验证。
+- **未处理的错误码**：37 个错误码只映射了 11 个到文件语义，其余退回登录那套通用映射。
+
+---
 ## 阶段 0：控制面与接口侦察
 
 - T-001 建立项目控制面与接口盘点（进行中）
@@ -1781,7 +1892,7 @@ commit `5b08161` 为把 CRAP 压到 ≤6 而拆分函数时，顺手改写了三
 
 ## 阶段 2：单网盘纵向切片
 
-- T-201 首个网盘登录（原生协议）
+- **T-201 首个网盘登录（原生协议）（离线实现完成：登录 + 九项文件操作已按官方协议在 Rust Adapter 落地，104 个 Rust 单测全绿；**未联网、未注册进 provider_ids()**，真实传输层与注册是后续独立一步）**
 - T-202 列目录 / 下载
 - T-203 上传（含分片）
 - T-204 删除 / 重命名 / 新建文件夹

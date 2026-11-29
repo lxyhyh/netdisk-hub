@@ -14,11 +14,14 @@ pub mod error;
 pub mod ffi;
 pub mod http;
 pub mod json;
+pub mod local_file;
 pub mod mock_alpha;
 pub mod mock_beta;
 pub mod mock_common;
 pub mod model;
 pub mod nutstore_auth;
+pub mod nutstore_backend;
+pub mod nutstore_files;
 pub mod nutstore_wire;
 pub mod provider;
 
