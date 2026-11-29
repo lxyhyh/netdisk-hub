@@ -1,6 +1,6 @@
 # ADR-002：Kotlin 变异测试插件版本
 
-- 状态：**提案（待 T-004 复核兼容性）**
+- 状态：**已复核，0.3.0 与 AGP 9.3.1 / Gradle 9.7.0 / JUnit 5 可共存（CI 实证）；阶段 1 不接入产品构建**
 - 日期：2026-11-26
 - 关联任务：T-001
 
@@ -65,3 +65,44 @@ plugins {
 - **必须在 T-004 中复核 0.3.0 与 AGP 9.3.1 / Gradle 9.7.0 的兼容性**
 - 若 0.3.0 不兼容，回退候选在 **Gradle Plugin Portal 上按版本倒序排查**，
   **不得默认 0.2.x**
+
+## 定稿（2026-11-29，T-004 实测后）
+
+- 状态：**已复核，`pl.droidsonroids.pitest 0.3.0` 与 AGP 9.3.1 / Gradle 9.7.0 / JUnit 5 可共存**
+- 但**阶段 1 不接入产品构建**，只在探针工程里证明「工具能跑」，不作为门禁
+
+### CI 实测证据（已验证）
+
+`ci-tool-probe/pitest-android/` 是独立最小 Android library 探针工程
+（`com.android.library` 9.3.1 + `pl.droidsonroids.pitest` 0.3.0 + 6 个 JUnit 5 测试）。
+CI run 46174170962 的 `kotlin tooling` job 实测通过：
+
+- pitest 任务正常执行并产出 `mutations.xml`（8467 B）
+- 统计结果：`mutants=12 detected=11 covered=11`
+- 校验脚本 `scripts/tool-compat/check_pitest_xml.py` 能解析并断言突变体数量下限
+
+结论：**0.3.0 与 AGP 9.3.1 / Gradle 9.7.0 / JUnit 5 不存在阻塞性不兼容**。
+风险 1（原「未验证」）关闭。
+
+### 为什么阶段 1 仍不进门禁
+
+- `docs/ARCHITECTURE.md` 的门禁表明确写「100% 变异覆盖**不是**阶段 1 硬门禁」，
+  阶段 2 才要求核心模块 ≥ 90% 且存活变异体必须 triage
+- 变异测试耗时与用例数正相关，阶段 1 的代码量还在快速变化，此时卡变异率会
+  迫使开发者为了过门禁去写低价值用例
+- 探针工程与 `tool-compat.yml` 已经证明工具链可用；等阶段 2 开始时把探针里的配置
+  搬进产品构建即可，**不需要重新选型**
+
+### 接入时的已知约束
+
+- 插件坐标 `pl.droidsonroids.pitest` 版本 `0.3.0`，只在 Gradle Plugin Portal
+- 必须与 `jitpack`/`mavenCentral` 之外的仓库解析路径一起配好（探针工程里已验证可解析）
+- PIT 只对已编译的 class 做突变，**生成代码（UniFFI 绑定）必须排除**，否则突变体会
+  落在工具产物上，与手写代码质量无关（与 CRAP 侧的 include/exclude 是同一个道理）
+
+### 现行接入位置
+
+| 用途 | 位置 | 是否门禁 |
+|---|---|---|
+| 证明工具可跑 | `.github/workflows/tool-compat.yml` 的 `kotlin tooling` job | 否（只在 tool-compat 路径触发时跑） |
+| 阶段 2 变异率门禁 | 尚未接入 | 阶段 2 开始时接入 quality-gate |

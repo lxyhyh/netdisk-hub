@@ -113,7 +113,7 @@ fn collect_segments(raw: &str) -> Result<Vec<&str>, crate::error::NetdiskError> 
         }
         if segment == "." || segment == ".." {
             return Err(crate::error::NetdiskError::invalid_argument(
-                "路径中不允许出现点段",
+                "路径中不允许出现 . 或 .. 段",
             ));
         }
         segments.push(segment);

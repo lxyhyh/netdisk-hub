@@ -376,4 +376,38 @@ mod tests {
         ));
         assert!(client.quota(&session).is_ok());
     }
+
+    /// 错误文案是接口的一部分：Kotlin 侧直接读 `NetdiskException.*.detail`，
+    /// 所以「为了降复杂度而拆分函数」时不能顺手改掉措辞。
+    /// 这组断言锁死当前对外文案，改动会让 CI 立刻变红。
+    #[test]
+    fn boundary_messages_are_part_of_the_contract() {
+        let (client, session) = alpha_session();
+
+        let dotted = RemotePath {
+            value: "/a/../b".to_string(),
+        };
+        match client.list(&session, &dotted, ListOptions::default()) {
+            Err(NetdiskError::InvalidArgument { detail }) => {
+                assert_eq!(detail, "路径中不允许出现 . 或 .. 段")
+            }
+            other => panic!("实际 {other:?}"),
+        }
+
+        let no_parent = RemotePath::parse("/no-such-parent/child.txt").unwrap();
+        match client.mkdir(&session, &no_parent) {
+            Err(NetdiskError::InvalidArgument { detail }) => {
+                assert_eq!(detail, "父目录不存在：/no-such-parent")
+            }
+            other => panic!("实际 {other:?}"),
+        }
+
+        let readme = RemotePath::parse("/readme.md").unwrap();
+        match client.rename(&session, &readme, &no_parent) {
+            Err(NetdiskError::InvalidArgument { detail }) => {
+                assert_eq!(detail, "目标父目录不存在：/no-such-parent")
+            }
+            other => panic!("实际 {other:?}"),
+        }
+    }
 }

@@ -77,18 +77,22 @@ impl MockFs {
                 path: path.value.clone(),
             });
         }
-        self.require_existing_dir(&path.parent())?;
+        self.require_existing_dir(&path.parent(), "父目录")?;
         self.dirs.insert(path.value.clone());
         Ok(())
     }
 
     /// 要求给定路径是一个已存在的目录。
-    fn require_existing_dir(&self, path: &RemotePath) -> Result<(), NetdiskError> {
+    ///
+    /// `label` 是调用方给出的前缀：重命名时目标目录用「目标父目录」，
+    /// 其它写入操作用「父目录」。这些文案会原样出现在 Kotlin 侧的
+    /// `NetdiskException.InvalidArgument.detail` 里，是接口的一部分。
+    fn require_existing_dir(&self, path: &RemotePath, label: &str) -> Result<(), NetdiskError> {
         if self.is_dir(path) {
             return Ok(());
         }
         Err(NetdiskError::invalid_argument(format!(
-            "父目录不存在：{}",
+            "{label}不存在：{}",
             path.value
         )))
     }
@@ -217,7 +221,7 @@ impl MockFs {
         if path.is_root() {
             return Err(NetdiskError::invalid_argument("不能写入根目录"));
         }
-        self.require_existing_dir(&path.parent())?;
+        self.require_existing_dir(&path.parent(), "父目录")?;
         if self.is_dir(path) {
             return Err(NetdiskError::AlreadyExists {
                 path: path.value.clone(),
@@ -326,7 +330,7 @@ impl MockFs {
     ) -> Result<(), NetdiskError> {
         self.require_movable_source(from)?;
         self.require_free_destination(to)?;
-        self.require_existing_dir(&to.parent())?;
+        self.require_existing_dir(&to.parent(), "目标父目录")?;
         if self.move_file(from, to) {
             return Ok(());
         }
