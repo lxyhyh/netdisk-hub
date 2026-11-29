@@ -46,11 +46,12 @@
 - `cargo test --workspace --locked`：**104 passed / 0 failed / 0 ignored**（67 → 104）
 - `cargo clippy --workspace --locked --all-targets -- -D warnings`：零告警
 - `cargo fmt --all -- --check`：干净
-- CRAP：**259 个函数，0 个超阈值 6**（重构过 4 处：`map_file_error` / `FileFault::fallback` / `connect` / `list_paged` 拆成 `to_error` / `fallback` / `password_of` / `sign_in` / `mint_session_id` / `fetch_listing` / `page_is_complete` / `too_many_pages`）
+- CRAP（本机 `/tmp/crap4.sh`）：**259 个函数，0 个超阈值 6**（重构过 4 处：`map_file_error` / `FileFault::fallback` / `connect` / `list_paged` 拆成 `to_error` / `fallback` / `password_of` / `sign_in` / `mint_session_id` / `fetch_listing` / `page_is_complete` / `too_many_pages`）
+- CRAP（CI `quality-gate` run 46220887331）：netdiskhub-core **258 函数 / 0 超阈值**、uniffi-bindgen 1 函数 / 0 超阈值，报告 `## ✅ No CRAP threshold violations`；最高 7 个函数均为 CRAP 6.0 / CC 6 / 覆盖 100%（`is_accepted`×2 / `map_known_error` / `to_error` / `Parser::parse_value` / `Parser::read_unicode_escape` / `run_conformance`）
 
 #### 说明
 
-- **CI 已实测**（commit `5f5d893`）：`rust` run **46220178394** success（`test result: ok. 104 passed; 0 failed; 0 ignored`）、`test` run **46220178352** success、`build` run **46220178350** success（APK 打包 + 绑定断言 + 双 ABI 原生库 + 16 KB 对齐）。`quality-gate` 不随 push 跑，本 commit 未触发
+- **CI 已实测**（commit `5f5d893`）：`rust` run **46220178394** success（`test result: ok. 104 passed; 0 failed; 0 ignored`）、`test` run **46220178352** success、`build` run **46220178350** success（APK 打包 + 绑定断言 + 双 ABI 原生库 + 16 KB 对齐）。`quality-gate` 不随 push 跑，已用 workflow_dispatch 手动触发 run **46220887331**，两 job 全绿（rust quality job 1m42s 内 104 passed + CRAP 0 超阈值 + clippy 零告警 + fmt 干净；android quality 的 lint / typecheck / 单测 / Kotlin CRAP 全部通过）
 - **服务端行为一律未验证**：所有结论都来自静态读码，没有一次真实请求；本记录不构成「坚果云可用」的证据
 - **未处理的错误码**：37 个错误码只映射了 11 个到文件语义，其余退回登录那套通用映射
 - **上传是否真无分片**：`checkBlockV1` 等五个分片接口在官方客户端里是死代码，但服务端是否接受单请求大文件上传未验证

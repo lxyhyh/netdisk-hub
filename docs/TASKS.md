@@ -1855,6 +1855,19 @@ query 带 `sndId` / `sndMagic` / `path` / `list=true` / 可选 `etag` / 可选 `
 - [x] 未改任何 Kotlin 生产代码、未新增第三方依赖、未改 Gradle / workflow
 - [x] 未联网、未使用真实账号、未记录真实凭据
 
+### CI 实测（commit `5f5d893`，补记 commit `c5cb551`）
+
+| workflow | run | 有关本任务的实测结果 |
+|---|---|---|
+| `rust` | [46220178394](https://github.com/lxyhyh/netdisk-hub/actions/runs/46220178394) success | `test result: ok. 104 passed; 0 failed; 0 ignored` |
+| `test` | [46220178352](https://github.com/lxyhyh/netdisk-hub/actions/runs/46220178352) success | Kotlin JUnit 5 与 cargo test 两条链全绿 |
+| `build` | [46220178350](https://github.com/lxyhyh/netdisk-hub/actions/runs/46220178350) success | APK 打包 + 绑定断言 + 双 ABI 原生库清单 + 16 KB 页对齐 |
+| `quality-gate`（手动 dispatch） | [46220887331](https://github.com/lxyhyh/netdisk-hub/actions/runs/46220887331) success | rust job：104 passed、cargo-crap `netdiskhub-core 258 函数 / 0 超阈值`、`✅ No CRAP threshold violations`、clippy 零告警、fmt 干净；android job：lint exit=0、compile 通过、`kotlin totals: tests=32 failures=0 errors=0 skipped=0`、`crap: methods=84 over_threshold=0` |
+
+最高 7 个函数均为 CRAP 6.0 / CC 6 / 覆盖 100%：`is_accepted`（两个 Mock 各一处）、`map_known_error`、`to_error`、`Parser::parse_value`、`Parser::read_unicode_escape`、`run_conformance`。
+
+**口径一致**：CI 的 per-crate 表是 `netdiskhub-core` 258 函数 + `uniffi-bindgen` 1 函数 = **259**，与本机 `bash /tmp/crap4.sh` 报的 259 是同一个总数。
+
 ### 尚未验证（不能当成已验证）
 
 - **服务端行为一律未验证**：所有结论都来自静态读码，没有一次真实请求。
