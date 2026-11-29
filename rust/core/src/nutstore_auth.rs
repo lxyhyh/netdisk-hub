@@ -324,4 +324,17 @@ mod tests {
         assert!(!rendered.contains("super-secret-token-value"), "{rendered}");
         assert!(rendered.contains("token_len"), "{rendered}");
     }
+
+    #[test]
+    fn missing_user_name_falls_back_to_the_account() {
+        // 服务端没回 userName 时，用请求里的账号名兜底（客户端同样行为）。
+        let mut auth = adapter(vec![HttpResponse::ok(
+            br#"{"token":"tok-1","uid":"42"}"#.to_vec(),
+        )]);
+        auth.connect_with_password("alice@example.test", "alpha-pass-123", None, None)
+            .expect("登录应成功");
+        let creds = auth.state().credentials().expect("应已登录");
+        assert_eq!(creds.user_name, "alice@example.test");
+        assert_eq!(creds.uid, "42");
+    }
 }

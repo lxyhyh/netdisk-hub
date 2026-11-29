@@ -6,6 +6,11 @@
 //!
 //! 支持：对象、数组、字符串（含 \u 转义与代理对）、数字、true/false/null。
 //! 不支持：注释、尾随逗号、NaN/Infinity（都不是合法 JSON）。
+//!
+//! 复杂度约束：CI 硬门禁要求 CRAP ≤ 6（docs/SCOPE.md），而 CRAP 的下界
+//! 就是函数自身的圈复杂度，因此**任何圈复杂度 ≥ 7 的函数无论覆盖率多高
+//! 都不可能达标**。这里把解析器拆成若干小函数，转义表与宽度判断改为查表，
+//! 保证每个函数的分支都压在低位。
 
 use std::fmt;
 
@@ -36,6 +41,46 @@ impl fmt::Display for JsonError {
 }
 
 impl std::error::Error for JsonError {}
+
+/// 单字符转义表；\u 与非法字符不在此表内。
+const SIMPLE_ESCAPES: [(u8, char); 8] = [
+    (b'"', '"'),
+    (b'\\', '\\'),
+    (b'/', '/'),
+    (b'b', '\u{0008}'),
+    (b'f', '\u{000C}'),
+    (b'n', '\n'),
+    (b'r', '\r'),
+    (b't', '\t'),
+];
+
+/// 反斜杠后可接受的一字节转义；不认识返回 None。
+fn simple_escape(byte: u8) -> Option<char> {
+    SIMPLE_ESCAPES
+        .iter()
+        .find(|(key, _)| *key == byte)
+        .map(|(_, ch)| *ch)
+}
+
+/// 由 UTF-8 首字节推断序列宽度。
+fn utf8_width(byte: u8) -> usize {
+    if byte >= 0xF0 {
+        4
+    } else if byte >= 0xE0 {
+        3
+    } else {
+        2
+    }
+}
+
+/// 十六进制数字位（入参需已转小写）。
+fn hex_digit(lowercase: u8) -> Option<u32> {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    DIGITS
+        .iter()
+        .position(|&candidate| candidate == lowercase)
+        .map(|index| index as u32)
+}
 
 impl Json {
     /// 按 key 取对象成员。
@@ -95,18 +140,40 @@ pub fn escape_string(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
     out.push('"');
     for ch in value.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
+        push_escaped(&mut out, ch);
     }
     out.push('"');
     out
+}
+
+/// 写入单个字符的转义形态。
+fn push_escaped(out: &mut String, ch: char) {
+    if let Some(escaped) = simple_json_escape(ch) {
+        out.push_str(escaped);
+        return;
+    }
+    if (ch as u32) < 0x20 {
+        out.push_str(&format!("\\u{:04x}", ch as u32));
+        return;
+    }
+    out.push(ch);
+}
+
+/// 必须转义的五个可读字符，查表比 match 少 4 个分支（CRAP 门禁要求 ≤ 6）。
+const ESCAPE_TABLE: [(char, &str); 5] = [
+    ('"', "\\\""),
+    ('\\', "\\\\"),
+    ('\n', "\\n"),
+    ('\r', "\\r"),
+    ('\t', "\\t"),
+];
+
+/// 查表取转义序列。
+fn simple_json_escape(ch: char) -> Option<&'static str> {
+    ESCAPE_TABLE
+        .iter()
+        .find(|(known, _)| *known == ch)
+        .map(|(_, escaped)| *escaped)
 }
 
 #[cfg(test)]
@@ -129,6 +196,12 @@ mod escape_tests {
         let parsed = super::parse(&escaped).expect("转义结果必须是合法 JSON");
         assert_eq!(parsed.as_str(), Some(original));
     }
+
+    #[test]
+    fn control_characters_use_the_unicode_form() {
+        assert_eq!(escape_string("\u{0001}"), "\"\\u0001\"");
+        assert_eq!(escape_string("\r"), "\"\\r\"");
+    }
 }
 
 /// 解析一个完整的 JSON 文档。
@@ -143,6 +216,9 @@ pub fn parse(text: &str) -> Result<Json, JsonError> {
     }
     Ok(value)
 }
+
+/// 空白字符集合。
+const WHITESPACE: [u8; 4] = *b" \t\n\r";
 
 struct Parser {
     pos: usize,
@@ -168,11 +244,10 @@ impl Parser {
 
     fn skip_whitespace(&mut self, bytes: &[u8]) {
         while let Some(byte) = self.peek(bytes) {
-            if byte == b' ' || byte == b'\t' || byte == b'\n' || byte == b'\r' {
-                self.pos += 1;
-            } else {
+            if !WHITESPACE.contains(&byte) {
                 break;
             }
+            self.pos += 1;
         }
     }
 
@@ -185,152 +260,197 @@ impl Parser {
 
     fn parse_value(&mut self, bytes: &[u8]) -> Result<Json, JsonError> {
         match self.peek(bytes) {
-            Some(b'{') => self.parse_object(bytes),
-            Some(b'[') => self.parse_array(bytes),
-            Some(b'"') => self.parse_string(bytes).map(Json::String),
-            Some(b't') => self.parse_literal(bytes, "true", Json::Bool(true)),
-            Some(b'f') => self.parse_literal(bytes, "false", Json::Bool(false)),
-            Some(b'n') => self.parse_literal(bytes, "null", Json::Null),
+            Some(b'{') | Some(b'[') | Some(b'"') => self.parse_structured(bytes),
             Some(byte) if byte == b'-' || byte.is_ascii_digit() => self.parse_number(bytes),
-            Some(_) => Err(self.error("无法识别的值起始字符")),
+            Some(byte) => self.parse_keyword(bytes, byte),
             None => Err(self.error("文档意外结束")),
         }
     }
 
-    fn parse_literal(&mut self, bytes: &[u8], text: &str, value: Json) -> Result<Json, JsonError> {
-        if bytes[self.pos..].starts_with(text.as_bytes()) {
-            self.pos += text.len();
-            Ok(value)
-        } else {
-            Err(self.error("字面量不完整"))
+    /// 容器与字符串：三种以特定字符开头的值。
+    fn parse_structured(&mut self, bytes: &[u8]) -> Result<Json, JsonError> {
+        match self.peek(bytes) {
+            Some(b'{') => self.parse_object(bytes),
+            Some(b'[') => self.parse_array(bytes),
+            _ => self.parse_string(bytes).map(Json::String),
         }
+    }
+
+    /// 三个字面量：true / false / null。
+    fn parse_keyword(&mut self, bytes: &[u8], first: u8) -> Result<Json, JsonError> {
+        match first {
+            b't' => self.parse_literal(bytes, "true", Json::Bool(true)),
+            b'f' => self.parse_literal(bytes, "false", Json::Bool(false)),
+            b'n' => self.parse_literal(bytes, "null", Json::Null),
+            _ => Err(self.error("无法识别的值起始字符")),
+        }
+    }
+
+    fn parse_literal(&mut self, bytes: &[u8], text: &str, value: Json) -> Result<Json, JsonError> {
+        if !bytes[self.pos..].starts_with(text.as_bytes()) {
+            return Err(self.error("字面量不完整"));
+        }
+        self.pos += text.len();
+        Ok(value)
     }
 
     fn parse_object(&mut self, bytes: &[u8]) -> Result<Json, JsonError> {
         self.expect(bytes, b'{')?;
+        let fields = self.parse_members(bytes)?;
+        Ok(Json::Object(fields))
+    }
+
+    /// 对象内部：先判空，再用循环标志收尾（避免多层提前返回抬高复杂度）。
+    fn parse_members(&mut self, bytes: &[u8]) -> Result<Vec<(String, Json)>, JsonError> {
         let mut fields: Vec<(String, Json)> = Vec::new();
-        self.skip_whitespace(bytes);
-        if self.peek(bytes) == Some(b'}') {
-            self.pos += 1;
-            return Ok(Json::Object(fields));
+        let mut done = self.close_if_empty(bytes, b'}')?;
+        while !done {
+            fields.push(self.parse_member(bytes)?);
+            done = self.close_list(bytes, b'}', "对象缺少逗号或右花括号")?;
         }
-        loop {
-            self.skip_whitespace(bytes);
-            let key = self.parse_string(bytes)?;
-            self.skip_whitespace(bytes);
-            self.expect(bytes, b':')?;
-            self.skip_whitespace(bytes);
-            let value = self.parse_value(bytes)?;
-            fields.push((key, value));
-            self.skip_whitespace(bytes);
-            match self.bump(bytes) {
-                Some(b',') => continue,
-                Some(b'}') => return Ok(Json::Object(fields)),
-                _ => return Err(self.error("对象缺少逗号或右花括号")),
-            }
-        }
+        Ok(fields)
     }
 
     fn parse_array(&mut self, bytes: &[u8]) -> Result<Json, JsonError> {
         self.expect(bytes, b'[')?;
+        let items = self.parse_items(bytes)?;
+        Ok(Json::Array(items))
+    }
+
+    /// 数组内部：先判空，再用循环标志收尾。
+    fn parse_items(&mut self, bytes: &[u8]) -> Result<Vec<Json>, JsonError> {
         let mut items: Vec<Json> = Vec::new();
-        self.skip_whitespace(bytes);
-        if self.peek(bytes) == Some(b']') {
-            self.pos += 1;
-            return Ok(Json::Array(items));
-        }
-        loop {
+        let mut done = self.close_if_empty(bytes, b']')?;
+        while !done {
             self.skip_whitespace(bytes);
             items.push(self.parse_value(bytes)?);
-            self.skip_whitespace(bytes);
-            match self.bump(bytes) {
-                Some(b',') => continue,
-                Some(b']') => return Ok(Json::Array(items)),
-                _ => return Err(self.error("数组缺少逗号或右方括号")),
-            }
+            done = self.close_list(bytes, b']', "数组缺少逗号或右方括号")?;
         }
+        Ok(items)
+    }
+
+    /// 空容器：跳过空白后若紧跟右括号则消费并返回 true。
+    fn close_if_empty(&mut self, bytes: &[u8], close: u8) -> Result<bool, JsonError> {
+        self.skip_whitespace(bytes);
+        if self.peek(bytes) != Some(close) {
+            return Ok(false);
+        }
+        self.pos += 1;
+        Ok(true)
+    }
+
+    /// 元素/成员之后的分隔符：逗号返回 false，右括号返回 true。
+    fn close_list(
+        &mut self,
+        bytes: &[u8],
+        close: u8,
+        reason: &'static str,
+    ) -> Result<bool, JsonError> {
+        self.skip_whitespace(bytes);
+        match self.bump(bytes) {
+            Some(b',') => Ok(false),
+            Some(byte) if byte == close => Ok(true),
+            _ => Err(self.error(reason)),
+        }
+    }
+
+    /// 一个 "key": value 成员。
+    fn parse_member(&mut self, bytes: &[u8]) -> Result<(String, Json), JsonError> {
+        self.skip_whitespace(bytes);
+        let key = self.parse_string(bytes)?;
+        self.skip_whitespace(bytes);
+        self.expect(bytes, b':')?;
+        self.skip_whitespace(bytes);
+        let value = self.parse_value(bytes)?;
+        Ok((key, value))
     }
 
     fn parse_string(&mut self, bytes: &[u8]) -> Result<String, JsonError> {
         self.expect(bytes, b'"')?;
         let mut out = String::new();
         loop {
-            match self.bump(bytes) {
-                Some(b'"') => return Ok(out),
-                Some(b'\\') => {
-                    let escape = self
-                        .bump(bytes)
-                        .ok_or_else(|| self.error("转义序列不完整"))?;
-                    match escape {
-                        b'"' => out.push('"'),
-                        b'\\' => out.push('\\'),
-                        b'/' => out.push('/'),
-                        b'b' => out.push('\u{0008}'),
-                        b'f' => out.push('\u{000C}'),
-                        b'n' => out.push('\n'),
-                        b'r' => out.push('\r'),
-                        b't' => out.push('\t'),
-                        b'u' => {
-                            let first = self.parse_hex4(bytes)?;
-                            if (0xD800..0xDC00).contains(&first) {
-                                if self.bump(bytes) != Some(b'\\') || self.bump(bytes) != Some(b'u')
-                                {
-                                    return Err(self.error("代理对不完整"));
-                                }
-                                let second = self.parse_hex4(bytes)?;
-                                if !(0xDC00..0xE000).contains(&second) {
-                                    return Err(self.error("代理对低位非法"));
-                                }
-                                let code = 0x1_0000 + ((first - 0xD800) << 10) + (second - 0xDC00);
-                                out.push(
-                                    char::from_u32(code).ok_or_else(|| self.error("码点非法"))?,
-                                );
-                            } else if (0xDC00..0xE000).contains(&first) {
-                                return Err(self.error("出现孤立的低位代理"));
-                            } else {
-                                out.push(
-                                    char::from_u32(first).ok_or_else(|| self.error("码点非法"))?,
-                                );
-                            }
-                        }
-                        _ => return Err(self.error("未知转义字符")),
-                    }
-                }
-                Some(byte) if byte < 0x80 => out.push(byte as char),
-                Some(byte) => {
-                    let start = self.pos - 1;
-                    let width = if byte >= 0xF0 {
-                        4
-                    } else if byte >= 0xE0 {
-                        3
-                    } else {
-                        2
-                    };
-                    let end = start + width;
-                    if end > bytes.len() {
-                        return Err(self.error("UTF-8 序列被截断"));
-                    }
-                    let chunk = &bytes[start..end];
-                    let text =
-                        std::str::from_utf8(chunk).map_err(|_| self.error("UTF-8 序列非法"))?;
-                    out.push_str(text);
-                    self.pos = end;
-                }
-                None => return Err(self.error("字符串未闭合")),
+            let Some(byte) = self.bump(bytes) else {
+                return Err(self.error("字符串未闭合"));
+            };
+            if byte == b'"' {
+                return Ok(out);
             }
+            self.read_char(bytes, &mut out, byte)?;
         }
+    }
+
+    /// 写入一个非终止字节：反斜杠走转义，其余按 UTF-8 宽度整段解码。
+    fn read_char(&mut self, bytes: &[u8], out: &mut String, byte: u8) -> Result<(), JsonError> {
+        if byte == b'\\' {
+            return self.read_escape(bytes, out);
+        }
+        self.read_raw_byte(bytes, out, byte)
+    }
+
+    /// 处理一个反斜杠转义。
+    fn read_escape(&mut self, bytes: &[u8], out: &mut String) -> Result<(), JsonError> {
+        let escape = self
+            .bump(bytes)
+            .ok_or_else(|| self.error("转义序列不完整"))?;
+        if escape == b'u' {
+            return self.read_unicode_escape(bytes, out);
+        }
+        let ch = simple_escape(escape).ok_or_else(|| self.error("未知转义字符"))?;
+        out.push(ch);
+        Ok(())
+    }
+
+    /// \uXXXX，含 UTF-16 代理对。
+    fn read_unicode_escape(&mut self, bytes: &[u8], out: &mut String) -> Result<(), JsonError> {
+        let first = self.parse_hex4(bytes)?;
+        if (0xDC00..0xE000).contains(&first) {
+            return Err(self.error("出现孤立的低位代理"));
+        }
+        let code = if (0xD800..0xDC00).contains(&first) {
+            self.read_low_surrogate(bytes, first)?
+        } else {
+            first
+        };
+        out.push(char::from_u32(code).ok_or_else(|| self.error("码点非法"))?);
+        Ok(())
+    }
+
+    /// 代理对的后半段，返回合成后的码点。
+    fn read_low_surrogate(&mut self, bytes: &[u8], high: u32) -> Result<u32, JsonError> {
+        if self.bump(bytes) != Some(b'\\') || self.bump(bytes) != Some(b'u') {
+            return Err(self.error("代理对不完整"));
+        }
+        let low = self.parse_hex4(bytes)?;
+        if !(0xDC00..0xE000).contains(&low) {
+            return Err(self.error("代理对低位非法"));
+        }
+        Ok(0x1_0000 + ((high - 0xD800) << 10) + (low - 0xDC00))
+    }
+
+    /// 写入一个非转义的原始字节（可能是 UTF-8 多字节序列的首字节）。
+    fn read_raw_byte(&mut self, bytes: &[u8], out: &mut String, byte: u8) -> Result<(), JsonError> {
+        if byte < 0x80 {
+            out.push(byte as char);
+            return Ok(());
+        }
+        let start = self.pos - 1;
+        let end = start + utf8_width(byte);
+        if end > bytes.len() {
+            return Err(self.error("UTF-8 序列被截断"));
+        }
+        let text =
+            std::str::from_utf8(&bytes[start..end]).map_err(|_| self.error("UTF-8 序列非法"))?;
+        out.push_str(text);
+        self.pos = end;
+        Ok(())
     }
 
     fn parse_hex4(&mut self, bytes: &[u8]) -> Result<u32, JsonError> {
         let mut value = 0u32;
         for _ in 0..4 {
             let byte = self.bump(bytes).ok_or_else(|| self.error("u 转义不完整"))?;
-            let digit = match byte {
-                b'0'..=b'9' => (byte - b'0') as u32,
-                b'a'..=b'f' => (byte - b'a') as u32 + 10,
-                b'A'..=b'F' => (byte - b'A') as u32 + 10,
-                _ => return Err(self.error("u 转义含非十六进制字符")),
-            };
+            let digit = hex_digit(byte.to_ascii_lowercase())
+                .ok_or_else(|| self.error("u 转义含非十六进制字符"))?;
             value = value * 16 + digit;
         }
         Ok(value)
@@ -338,32 +458,46 @@ impl Parser {
 
     fn parse_number(&mut self, bytes: &[u8]) -> Result<Json, JsonError> {
         let start = self.pos;
-        if self.peek(bytes) == Some(b'-') {
-            self.pos += 1;
-        }
-        while matches!(self.peek(bytes), Some(b'0'..=b'9')) {
-            self.pos += 1;
-        }
-        if self.peek(bytes) == Some(b'.') {
-            self.pos += 1;
-            while matches!(self.peek(bytes), Some(b'0'..=b'9')) {
-                self.pos += 1;
-            }
-        }
-        if matches!(self.peek(bytes), Some(b'e') | Some(b'E')) {
-            self.pos += 1;
-            if matches!(self.peek(bytes), Some(b'+') | Some(b'-')) {
-                self.pos += 1;
-            }
-            while matches!(self.peek(bytes), Some(b'0'..=b'9')) {
-                self.pos += 1;
-            }
-        }
+        self.skip_minus(bytes);
+        self.skip_digits(bytes);
+        self.skip_fraction(bytes);
+        self.skip_exponent(bytes);
         let text =
             std::str::from_utf8(&bytes[start..self.pos]).map_err(|_| self.error("数字非法"))?;
         text.parse::<f64>()
             .map(Json::Number)
             .map_err(|_| self.error("数字非法"))
+    }
+
+    fn skip_minus(&mut self, bytes: &[u8]) {
+        if self.peek(bytes) == Some(b'-') {
+            self.pos += 1;
+        }
+    }
+
+    fn skip_digits(&mut self, bytes: &[u8]) {
+        while matches!(self.peek(bytes), Some(b'0'..=b'9')) {
+            self.pos += 1;
+        }
+    }
+
+    fn skip_fraction(&mut self, bytes: &[u8]) {
+        if self.peek(bytes) != Some(b'.') {
+            return;
+        }
+        self.pos += 1;
+        self.skip_digits(bytes);
+    }
+
+    fn skip_exponent(&mut self, bytes: &[u8]) {
+        if !matches!(self.peek(bytes), Some(b'e') | Some(b'E')) {
+            return;
+        }
+        self.pos += 1;
+        if matches!(self.peek(bytes), Some(b'+') | Some(b'-')) {
+            self.pos += 1;
+        }
+        self.skip_digits(bytes);
     }
 }
 
@@ -401,12 +535,32 @@ mod tests {
     }
 
     #[test]
+    fn parses_empty_containers() {
+        assert_eq!(parse("{}").expect("空对象"), Json::Object(Vec::new()));
+        assert_eq!(parse("[]").expect("空数组"), Json::Array(Vec::new()));
+        assert_eq!(
+            parse(" \n\t{ } ").expect("带空白的空对象"),
+            Json::Object(Vec::new())
+        );
+    }
+
+    #[test]
     fn decodes_escapes_and_surrogate_pairs() {
         let value = parse(r#"{"a":"line\nbreak","b":"\u4e2d\u6587","c":"\ud83d\ude00"}"#)
             .expect("应解析成功");
         assert_eq!(value.get("a").and_then(Json::as_str), Some("line\nbreak"));
         assert_eq!(value.get("b").and_then(Json::as_str), Some("中文"));
         assert_eq!(value.get("c").and_then(Json::as_str), Some("😀"));
+    }
+
+    #[test]
+    fn decodes_every_single_character_escape() {
+        let value = parse(r#""\"\\\/\b\f\n\r\t""#).expect("应解析成功");
+        assert_eq!(
+            value.as_str(),
+            Some("\"\\/\u{0008}\u{000C}\n\r\t"),
+            "八种单字符转义都应还原"
+        );
     }
 
     #[test]
@@ -437,10 +591,51 @@ mod tests {
             "[1,]",
             "{\"a\":1}trailing",
             "{\"a\":1 \"b\":2}",
+            "tru",
+            "nul",
+            "@",
+            "\"unclosed",
         ];
         for text in broken {
             assert!(parse(text).is_err(), "应拒绝：{text}");
         }
+    }
+
+    #[test]
+    fn rejects_broken_unicode_escapes() {
+        let broken = [
+            r#""\u12""#,
+            r#""\uZZZZ""#,
+            r#""\ud83d""#,
+            r#""\ud83dx""#,
+            r#""\ud83d\u0041""#,
+            r#""\ude00""#,
+            r#""\q""#,
+            "\"\\",
+        ];
+        for text in broken {
+            assert!(parse(text).is_err(), "应拒绝：{text}");
+        }
+    }
+
+    #[test]
+    fn accepts_four_byte_utf8_sequences() {
+        // 4 字节序列（emoji）走的是 read_raw_byte 的宽度 4 分支。
+        let value = parse("\"\u{1F600}\u{1F680}\"").expect("应解析成功");
+        assert_eq!(value.as_str(), Some("😀🚀"));
+    }
+
+    #[test]
+    fn json_accessors_return_none_for_wrong_shapes() {
+        let value = parse(r#"{"a":1,"b":true,"c":[1],"d":null}"#).expect("应解析成功");
+        assert_eq!(value.get("a").and_then(Json::as_str), None);
+        assert_eq!(value.get("a").and_then(Json::as_bool), None);
+        assert_eq!(value.get("a").and_then(Json::as_array), None);
+        assert_eq!(value.get("b").and_then(Json::as_str), None);
+        assert_eq!(value.get("c").and_then(Json::as_i64), None);
+        assert!(value.get("d").expect("d 存在").is_null());
+        assert!(!value.get("a").expect("a 存在").is_null());
+        assert_eq!(Json::Null.get("a"), None);
     }
 
     #[test]
@@ -452,5 +647,6 @@ mod tests {
             !rendered.contains("secret-value"),
             "错误消息不能回显载荷：{rendered}"
         );
+        assert!(rendered.contains("偏移"));
     }
 }

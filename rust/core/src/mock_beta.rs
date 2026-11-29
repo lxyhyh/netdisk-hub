@@ -92,6 +92,25 @@ const PASSWORD: &str = "beta-pass-456";
 const PHONE: &str = "13000000002";
 const SMS_CODE: &str = "222222";
 /// Beta 不支持扫码，这里保留一个凭证常量供「传了也必须被拒绝」的反向测试使用。
+/// 认证判定与错误构造：拆成自由函数，避免 connect 的圈复杂度超门禁。
+/// 输入是否与本 Provider 的固定账号匹配。扫码一律不支持。
+fn is_accepted(auth: &AuthInput) -> bool {
+    match auth {
+        AuthInput::Password { account, password } => account == ACCOUNT && password == PASSWORD,
+        AuthInput::SmsCode { phone, code, .. } => phone == PHONE && code == SMS_CODE,
+        AuthInput::ScanCode { .. } => false,
+    }
+}
+
+/// 认证失败时的统一错误。扫码走 Unsupported，其余走 AuthFailed。
+fn rejection(auth: &AuthInput) -> NetdiskError {
+    match auth {
+        AuthInput::Password { .. } => NetdiskError::auth_failed("账号或密码不正确"),
+        AuthInput::SmsCode { .. } => NetdiskError::auth_failed("验证码不正确"),
+        AuthInput::ScanCode { .. } => NetdiskError::unsupported("本 Provider 不支持扫码登录"),
+    }
+}
+
 #[cfg(test)]
 const SCAN_TICKET: &str = "beta-scan-ticket";
 
@@ -106,26 +125,10 @@ impl ProviderBackend for MockBeta {
     }
 
     fn connect(&self, auth: &AuthInput) -> Result<SessionContext, NetdiskError> {
-        match auth {
-            AuthInput::Password { account, password } => {
-                if account == ACCOUNT && password == PASSWORD {
-                    Ok(self.issue_session())
-                } else {
-                    Err(NetdiskError::auth_failed("账号或密码不正确"))
-                }
-            }
-            AuthInput::SmsCode { phone, code, .. } => {
-                if phone == PHONE && code == SMS_CODE {
-                    Ok(self.issue_session())
-                } else {
-                    Err(NetdiskError::auth_failed("验证码不正确"))
-                }
-            }
-            AuthInput::ScanCode { ticket } => {
-                let _ = ticket;
-                Err(NetdiskError::unsupported("本 Provider 不支持扫码登录"))
-            }
+        if is_accepted(auth) {
+            return Ok(self.issue_session());
         }
+        Err(rejection(auth))
     }
 
     fn list(
@@ -153,21 +156,7 @@ impl ProviderBackend for MockBeta {
     ) -> Result<TransferReport, NetdiskError> {
         self.ensure_session(session)?;
         let data = self.fs.lock().unwrap().read_all(from)?;
-        let total = data.len() as u64;
-        let resumed_from = options.resume_from.min(total);
-        let tail = &data[resumed_from as usize..];
-        let mut file = if resumed_from > 0 {
-            std::fs::OpenOptions::new().append(true).open(to)
-        } else {
-            std::fs::File::create(to)
-        }
-        .map_err(|err| NetdiskError::invalid_argument(format!("无法写入本地文件：{err}")))?;
-        std::io::Write::write_all(&mut file, tail)
-            .map_err(|err| NetdiskError::internal(format!("写本地文件失败：{err}")))?;
-        Ok(TransferReport {
-            bytes: tail.len() as u64,
-            resumed_from,
-        })
+        crate::mock_common::write_download(&data, to, options)
     }
 
     fn upload(

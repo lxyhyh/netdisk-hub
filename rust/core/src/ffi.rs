@@ -285,4 +285,95 @@ mod tests {
             "错误文案不得回显用户输入的密码：{text}"
         );
     }
+
+    /// 走一遍 UniFFI 对象层的完整文件操作链路。
+    ///
+    /// Rust 单测默认走 ProviderBackend trait；这一条专门覆盖 ffi 的包装层，
+    /// 否则 NetdiskClient 的方法覆盖率是 0（CRAP 会被覆盖率项放大）。
+    #[test]
+    fn client_round_trip_covers_every_wrapper() {
+        let (client, session) = alpha_session();
+        let root = RemotePath::parse("/").unwrap();
+
+        // list
+        let page = client
+            .list(&session, &root, ListOptions::default())
+            .unwrap();
+        assert!(!page.entries.is_empty());
+
+        // quota
+        let quota = client.quota(&session).unwrap();
+        assert!(quota.total_bytes.is_some());
+
+        // mkdir + rename + remove（目录为空才能删）
+        let dir = RemotePath::parse("/scratch").unwrap();
+        client.mkdir(&session, &dir).unwrap();
+        let renamed = RemotePath::parse("/scratch2").unwrap();
+        client.rename(&session, &dir, &renamed).unwrap();
+        client.remove(&session, &renamed).unwrap();
+
+        // upload + download + rename + remove（文件）
+        let local = std::env::temp_dir().join("netdiskhub-ffi-round-trip.bin");
+        std::fs::write(&local, b"payload-123").unwrap();
+        let remote = RemotePath::parse("/scratch3.bin").unwrap();
+        let up = client
+            .upload(
+                &session,
+                local.to_string_lossy().to_string(),
+                &remote,
+                TransferOpts::default(),
+            )
+            .unwrap();
+        assert_eq!(up.bytes, 11);
+
+        let out = std::env::temp_dir().join("netdiskhub-ffi-round-trip.out");
+        let down = client
+            .download(
+                &session,
+                &remote,
+                out.to_string_lossy().to_string(),
+                TransferOpts::default(),
+            )
+            .unwrap();
+        assert_eq!(down.bytes, 11);
+        assert_eq!(std::fs::read(&out).unwrap(), b"payload-123");
+
+        let moved = RemotePath::parse("/scratch4.bin").unwrap();
+        client.rename(&session, &remote, &moved).unwrap();
+        client.remove(&session, &moved).unwrap();
+
+        let _ = std::fs::remove_file(&local);
+        let _ = std::fs::remove_file(&out);
+    }
+
+    /// path 与 from/to 两个参数的归一化分支都要走到。
+    #[test]
+    fn client_rejects_bad_paths_before_touching_the_backend() {
+        let (client, session) = alpha_session();
+        let bad = RemotePath {
+            value: "/a/../b".to_string(),
+        };
+        let good = RemotePath::parse("/readme.md").unwrap();
+        assert!(matches!(
+            client.remove(&session, &bad),
+            Err(NetdiskError::InvalidArgument { .. })
+        ));
+        assert!(matches!(
+            client.mkdir(&session, &bad),
+            Err(NetdiskError::InvalidArgument { .. })
+        ));
+        assert!(matches!(
+            client.rename(&session, &bad, &good),
+            Err(NetdiskError::InvalidArgument { .. })
+        ));
+        assert!(matches!(
+            client.rename(&session, &good, &bad),
+            Err(NetdiskError::InvalidArgument { .. })
+        ));
+        assert!(matches!(
+            client.list(&session, &bad, ListOptions::default()),
+            Err(NetdiskError::InvalidArgument { .. })
+        ));
+        assert!(client.quota(&session).is_ok());
+    }
 }

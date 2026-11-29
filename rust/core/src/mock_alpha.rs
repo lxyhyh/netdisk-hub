@@ -105,29 +105,10 @@ impl ProviderBackend for MockAlpha {
     }
 
     fn connect(&self, auth: &AuthInput) -> Result<SessionContext, NetdiskError> {
-        match auth {
-            AuthInput::Password { account, password } => {
-                if account == ACCOUNT && password == PASSWORD {
-                    Ok(self.issue_session())
-                } else {
-                    Err(NetdiskError::auth_failed("账号或密码不正确"))
-                }
-            }
-            AuthInput::SmsCode { phone, code, .. } => {
-                if phone == PHONE && code == SMS_CODE {
-                    Ok(self.issue_session())
-                } else {
-                    Err(NetdiskError::auth_failed("验证码不正确"))
-                }
-            }
-            AuthInput::ScanCode { ticket } => {
-                if ticket == SCAN_TICKET {
-                    Ok(self.issue_session())
-                } else {
-                    Err(NetdiskError::auth_failed("二维码凭证无效或已过期"))
-                }
-            }
+        if is_accepted(auth) {
+            return Ok(self.issue_session());
         }
+        Err(NetdiskError::auth_failed(rejection(auth)))
     }
 
     fn list(
@@ -150,21 +131,7 @@ impl ProviderBackend for MockAlpha {
     ) -> Result<TransferReport, NetdiskError> {
         self.ensure_session(session)?;
         let data = self.fs.lock().unwrap().read_all(from)?;
-        let total = data.len() as u64;
-        let resumed_from = options.resume_from.min(total);
-        let tail = &data[resumed_from as usize..];
-        let mut file = if resumed_from > 0 {
-            std::fs::OpenOptions::new().append(true).open(to)
-        } else {
-            std::fs::File::create(to)
-        }
-        .map_err(|err| NetdiskError::invalid_argument(format!("无法写入本地文件：{err}")))?;
-        std::io::Write::write_all(&mut file, tail)
-            .map_err(|err| NetdiskError::internal(format!("写本地文件失败：{err}")))?;
-        Ok(TransferReport {
-            bytes: tail.len() as u64,
-            resumed_from,
-        })
+        crate::mock_common::write_download(&data, to, options)
     }
 
     fn upload(
@@ -203,6 +170,25 @@ impl ProviderBackend for MockAlpha {
     fn quota(&self, session: &SessionContext) -> Result<Quota, NetdiskError> {
         self.ensure_session(session)?;
         Ok(self.fs.lock().unwrap().quota())
+    }
+}
+
+/// 认证判定与错误构造：拆成自由函数，避免 connect 的圈复杂度超门禁。
+/// 输入是否与本 Provider 的固定账号匹配。
+fn is_accepted(auth: &AuthInput) -> bool {
+    match auth {
+        AuthInput::Password { account, password } => account == ACCOUNT && password == PASSWORD,
+        AuthInput::SmsCode { phone, code, .. } => phone == PHONE && code == SMS_CODE,
+        AuthInput::ScanCode { ticket } => ticket == SCAN_TICKET,
+    }
+}
+
+/// 认证失败时按输入种类给出说明（不区分账号错还是密码错）。
+fn rejection(auth: &AuthInput) -> &'static str {
+    match auth {
+        AuthInput::Password { .. } => "账号或密码不正确",
+        AuthInput::SmsCode { .. } => "验证码不正确",
+        AuthInput::ScanCode { .. } => "二维码凭证无效或已过期",
     }
 }
 

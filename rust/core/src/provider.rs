@@ -12,7 +12,8 @@ use std::sync::Arc;
 
 use crate::error::NetdiskError;
 use crate::model::{
-    AuthInput, ListOptions, Page, ProviderInfo, Quota, RemotePath, TransferOpts, TransferReport,
+    AuthInput, ListOptions, Page, ProviderInfo, Quota, RemoteFile, RemotePath, TransferOpts,
+    TransferReport,
 };
 
 /// 一次会话的上下文。
@@ -106,6 +107,23 @@ pub struct ConformanceFixture {
 /// 契约测试用的固定载荷：长度与内容都写死，断言才能精确到字节。
 const LOCAL_PAYLOAD: &[u8] = b"hello netdiskhub";
 
+/// 在根目录里找出契约测试的种子目录；找不到直接 panic（契约被违反）。
+///
+/// 抽成独立函数有两个目的：失败路径的 panic 不摊在 `run_conformance` 的圈复杂度里，
+/// 报错信息也只有一处。
+fn find_seed_dir<'a>(page: &'a Page, seed_dir: &str) -> &'a RemoteFile {
+    page.entries
+        .iter()
+        .find(|e| e.name == seed_dir)
+        .unwrap_or_else(|| {
+            panic!(
+                "根目录应包含 {}，实际 {:?}",
+                seed_dir,
+                page.entries.iter().map(|e| &e.name).collect::<Vec<_>>()
+            )
+        })
+}
+
 /// 跑一遍统一契约。
 ///
 /// 断言覆盖：认证成功/失败、列目录与分页、配额、上传/下载/删除/重命名/新建目录、
@@ -165,17 +183,7 @@ pub fn run_conformance(fixture: &ConformanceFixture) {
         .list(&session, &root, &ListOptions::default())
         .expect("列根目录必须成功");
     assert!(!page.entries.is_empty(), "根目录不能为空");
-    let dir = page
-        .entries
-        .iter()
-        .find(|e| e.name == fixture.seed_dir)
-        .unwrap_or_else(|| {
-            panic!(
-                "根目录应包含 {}，实际 {:?}",
-                fixture.seed_dir,
-                page.entries.iter().map(|e| &e.name).collect::<Vec<_>>()
-            )
-        });
+    let dir = find_seed_dir(&page, fixture.seed_dir);
     assert!(dir.is_dir, "{} 应是目录", fixture.seed_dir);
 
     // ---- 分页：逐页取完，条目集合与一次性取完完全一致 -

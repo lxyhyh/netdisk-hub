@@ -24,6 +24,13 @@ impl RemotePath {
     /// 根目录常量。
     pub const ROOT: &'static str = "/";
 
+    /// 根目录实例。
+    fn root() -> Self {
+        Self {
+            value: Self::ROOT.to_string(),
+        }
+    }
+
     /// 解析并规范化路径。
     ///
     /// 规则（与 [`RemotePath`] 的文档一致）：
@@ -33,34 +40,12 @@ impl RemotePath {
     /// - 拒绝 `\0` 与控制字符。
     pub fn parse(raw: &str) -> Result<Self, crate::error::NetdiskError> {
         if raw.is_empty() {
-            return Ok(Self {
-                value: Self::ROOT.to_string(),
-            });
+            return Ok(Self::root());
         }
-        if raw
-            .chars()
-            .any(|c| c == '\0' || (c.is_control() && c != '\t'))
-        {
-            return Err(crate::error::NetdiskError::invalid_argument(
-                "路径中包含控制字符",
-            ));
-        }
-        let mut segments: Vec<&str> = Vec::new();
-        for segment in raw.split('/') {
-            if segment.is_empty() {
-                continue;
-            }
-            if segment == "." || segment == ".." {
-                return Err(crate::error::NetdiskError::invalid_argument(
-                    "路径中不允许出现 . 或 .. 段",
-                ));
-            }
-            segments.push(segment);
-        }
+        reject_control_characters(raw)?;
+        let segments = collect_segments(raw)?;
         if segments.is_empty() {
-            return Ok(Self {
-                value: Self::ROOT.to_string(),
-            });
+            return Ok(Self::root());
         }
         Ok(Self {
             value: format!("/{}", segments.join("/")),
@@ -106,6 +91,35 @@ impl RemotePath {
     }
 }
 
+/// 拒绝路径中的 NUL 与控制字符（制表符例外）。
+fn reject_control_characters(raw: &str) -> Result<(), crate::error::NetdiskError> {
+    let bad = raw
+        .chars()
+        .any(|c| c == '\0' || (c.is_control() && c != '\t'));
+    if !bad {
+        return Ok(());
+    }
+    Err(crate::error::NetdiskError::invalid_argument(
+        "路径中包含控制字符",
+    ))
+}
+
+/// 按斜杠切段并校验每一段：空段（重复斜杠）跳过，点段直接拒绝。
+fn collect_segments(raw: &str) -> Result<Vec<&str>, crate::error::NetdiskError> {
+    let mut segments: Vec<&str> = Vec::new();
+    for segment in raw.split('/') {
+        if segment.is_empty() {
+            continue;
+        }
+        if segment == "." || segment == ".." {
+            return Err(crate::error::NetdiskError::invalid_argument(
+                "路径中不允许出现点段",
+            ));
+        }
+        segments.push(segment);
+    }
+    Ok(segments)
+}
 /// 一个远程文件或目录条目。
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct RemoteFile {

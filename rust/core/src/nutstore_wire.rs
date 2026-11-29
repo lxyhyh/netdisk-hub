@@ -226,53 +226,107 @@ pub fn parse_login_response(status: u16, body: &[u8]) -> Result<LoginResponse, N
     })
 }
 
+/// 错误码分类标签。
+///
+/// 用「查表 + 单一映射函数」而不是一个大 match：圈复杂度不随码表增长，
+/// 新增错误码只改表、不改控制流。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(usize)]
+enum Envelope {
+    Auth,
+    Expired,
+    Verify,
+    Traffic,
+    Disabled,
+    Unavailable,
+}
+
+/// 服务端错误码 → 分类。码表来自 RequestException 的常量声明。
+const ENVELOPE_CODES: [(&str, Envelope); 13] = [
+    ("AuthenticationFailed", Envelope::Auth),
+    ("NoSuchUser", Envelope::Auth),
+    ("UnAuthorized", Envelope::Auth),
+    ("AccountExpired", Envelope::Expired),
+    ("NeedTwoFactorsAuthentication", Envelope::Verify),
+    ("NeedSetupTwoFactorsAuth", Envelope::Verify),
+    ("NeedSmsAuthentication", Envelope::Verify),
+    ("NeedWechatAuthentication", Envelope::Verify),
+    ("TwoFactorsAuthenticationFailed", Envelope::Verify),
+    ("BlockedTemporarily", Envelope::Traffic),
+    ("TrafficRateExhausted", Envelope::Traffic),
+    ("DisabledByTeamAdmin", Envelope::Disabled),
+    ("ServiceUnAvailable", Envelope::Unavailable),
+];
+
+/// 查表得到分类标签。
+fn envelope_kind(code: &str) -> Option<Envelope> {
+    ENVELOPE_CODES
+        .iter()
+        .find(|(known, _)| *known == code)
+        .map(|(_, kind)| *kind)
+}
+
+/// 从响应体里取错误信封的两个字段。信封缺失时两者都是空串。
+fn error_envelope(text: &str) -> (String, String) {
+    let Ok(parsed) = json::parse(text) else {
+        return (String::new(), String::new());
+    };
+    let field = |name: &str| {
+        parsed
+            .get(name)
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    (field("errorCode"), field("detailMsg"))
+}
+
+/// 已识别的错误码 → 统一错误。六个分类各对应一个分支。
+///
+/// 统一错误模型里 RateLimited 只带 retry_after_ms、不带文本字段（见
+/// rust/core/src/error.rs，改动它会破坏既有 UniFFI 契约），所以该分支不使用
+/// text；服务端给的重试间隔静态证据里没有，填 0 表示未知。
+fn map_known_error(code: &str, detail: &str, kind: Envelope) -> NetdiskError {
+    let text = describe(code, detail, fallback_message(kind));
+    match kind {
+        Envelope::Traffic => NetdiskError::RateLimited { retry_after_ms: 0 },
+        Envelope::Auth | Envelope::Disabled => NetdiskError::AuthFailed { detail: text },
+        Envelope::Expired => NetdiskError::InvalidSession { detail: text },
+        Envelope::Verify => NetdiskError::HumanVerificationRequired { detail: text },
+        Envelope::Unavailable => NetdiskError::Network { detail: text },
+    }
+}
+
+/// 每类错误的兜底说明（服务端没给 detailMsg 时用）。
+fn fallback_message(kind: Envelope) -> &'static str {
+    FALLBACK_MESSAGES[kind as usize]
+}
+
+/// 兜底说明表，索引与 [`Envelope`] 的判别值一致。
+const FALLBACK_MESSAGES: [&str; 6] = [
+    "账号或密码不正确",
+    "登录状态已失效",
+    "服务端要求额外验证",
+    "请求过于频繁",
+    "账号被团队管理员禁用",
+    "服务端暂时不可用",
+];
+
 /// 把 HTTP 错误响应映射成统一错误分类。
 ///
 /// 错误信封字段来自 RequestException.ErrorDetail.injectJson：errorCode / detailMsg / payload。
 /// 错误码常量来自 RequestException（ACCOUNT_EXPIRED 等）。
 fn map_error_response(status: u16, text: &str) -> NetdiskError {
-    let parsed = json::parse(text).ok();
-    let code = parsed
-        .as_ref()
-        .and_then(|v| v.get("errorCode"))
-        .and_then(|v| v.as_str())
-        .unwrap_or_default();
-    let detail = parsed
-        .as_ref()
-        .and_then(|v| v.get("detailMsg"))
-        .and_then(|v| v.as_str())
-        .unwrap_or_default();
-    match code {
-        "AuthenticationFailed" | "NoSuchUser" | "UnAuthorized" => NetdiskError::AuthFailed {
-            detail: describe(code, detail, "账号或密码不正确"),
-        },
-        "AccountExpired" => NetdiskError::InvalidSession {
-            detail: describe(code, detail, "登录状态已失效"),
-        },
-        "NeedTwoFactorsAuthentication"
-        | "NeedSetupTwoFactorsAuth"
-        | "NeedSmsAuthentication"
-        | "NeedWechatAuthentication"
-        | "TwoFactorsAuthenticationFailed" => NetdiskError::HumanVerificationRequired {
-            detail: describe(code, detail, "服务端要求额外验证"),
-        },
-        // 统一错误模型里 RateLimited 只带 retry_after_ms、不带文本字段
-        // （见 rust/core/src/error.rs，改动它会破坏既有 UniFFI 契约），
-        // 所以这里不传 detail；服务端给的重试间隔静态证据里没有，填 0 表示未知。
-        "BlockedTemporarily" | "TrafficRateExhausted" => {
-            NetdiskError::RateLimited { retry_after_ms: 0 }
-        }
-        "DisabledByTeamAdmin" => NetdiskError::AuthFailed {
-            detail: describe(code, detail, "账号被团队管理员禁用"),
-        },
-        "ServiceUnAvailable" => NetdiskError::Network {
-            detail: describe(code, detail, "服务端暂时不可用"),
-        },
-        "" => NetdiskError::Internal {
+    let (code, detail) = error_envelope(text);
+    if code.is_empty() {
+        return NetdiskError::Internal {
             detail: format!("服务端返回 HTTP {status}，响应体没有错误信封"),
-        },
-        other => NetdiskError::Internal {
-            detail: describe(other, detail, "未识别的服务端错误"),
+        };
+    }
+    match envelope_kind(&code) {
+        Some(kind) => map_known_error(&code, &detail, kind),
+        None => NetdiskError::Internal {
+            detail: describe(&code, &detail, "未识别的服务端错误"),
         },
     }
 }
@@ -414,5 +468,59 @@ mod tests {
             parse_login_response(200, b"<html>oops</html>"),
             Err(NetdiskError::Internal { .. })
         ));
+    }
+
+    #[test]
+    fn maps_traffic_errors_to_rate_limited() {
+        // 两个流量类错误码都映射到 RateLimited；该变体没有文本字段，
+        // 只断言重试间隔取未知值 0。
+        for code in ["BlockedTemporarily", "TrafficRateExhausted"] {
+            let body = format!(r#"{{"errorCode":"{code}","detailMsg":"slow down"}}"#);
+            match parse_login_response(429, body.as_bytes()) {
+                Err(NetdiskError::RateLimited { retry_after_ms }) => {
+                    assert_eq!(retry_after_ms, 0, "{code} 的重试间隔应为未知 0");
+                }
+                other => panic!("{code} 应映射为 RateLimited，实际 {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn maps_team_disabled_to_auth_failed() {
+        let body = br#"{"errorCode":"DisabledByTeamAdmin","detailMsg":""}"#;
+        assert!(matches!(
+            parse_login_response(403, body),
+            Err(NetdiskError::AuthFailed { .. })
+        ));
+    }
+
+    #[test]
+    fn maps_service_unavailable_to_network() {
+        let body = br#"{"errorCode":"ServiceUnAvailable","detailMsg":""}"#;
+        assert!(matches!(
+            parse_login_response(503, body),
+            Err(NetdiskError::Network { .. })
+        ));
+    }
+
+    #[test]
+    fn unrecognized_error_code_is_internal() {
+        let body = br#"{"errorCode":"SomethingBrandNew","detailMsg":"x"}"#;
+        assert!(matches!(
+            parse_login_response(400, body),
+            Err(NetdiskError::Internal { .. })
+        ));
+    }
+
+    #[test]
+    fn error_envelope_without_fields_falls_back_to_defaults() {
+        // 空信封：两个字段都取不到，走兜底文案。
+        let body = br#"{"unexpected":1}"#;
+        match parse_login_response(400, body) {
+            Err(NetdiskError::Internal { detail }) => {
+                assert!(detail.contains("没有错误信封"), "{detail}");
+            }
+            other => panic!("应映射为 Internal，实际 {other:?}"),
+        }
     }
 }
