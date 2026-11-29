@@ -337,6 +337,47 @@ impl HttpTransport for FailingTransport {
     }
 }
 
+/// 生产传输层尚未接入时的占位实现。
+///
+/// 存在的唯一目的：让依赖真实传输层的 Provider（例如坚果云）现在就能被注册和
+/// 枚举，同时保证任何人都发不出请求。四个方法都直接返回错误，不做 DNS、
+/// 不发 TCP、不读本地文件。
+pub struct UnavailableTransport {
+    detail: String,
+}
+
+impl UnavailableTransport {
+    pub fn new(detail: impl Into<String>) -> Self {
+        Self {
+            detail: detail.into(),
+        }
+    }
+}
+
+impl HttpTransport for UnavailableTransport {
+    fn execute(&self, _request: &HttpRequest) -> Result<HttpResponse, NetdiskError> {
+        Err(NetdiskError::Network {
+            detail: self.detail.clone(),
+        })
+    }
+
+    fn send_file(&self, _request: &HttpRequest) -> Result<HttpResponse, NetdiskError> {
+        Err(NetdiskError::Network {
+            detail: self.detail.clone(),
+        })
+    }
+
+    fn download_to(
+        &self,
+        _request: &HttpRequest,
+        _sink: &mut dyn Write,
+    ) -> Result<StreamResponse, NetdiskError> {
+        Err(NetdiskError::Network {
+            detail: self.detail.clone(),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -467,6 +508,28 @@ mod tests {
         let response = StreamResponse::failed(500, big);
         assert_eq!(response.error_body.len(), MAX_ERROR_BODY);
         assert_eq!(truncate_error_body(vec![b'a']).len(), 1);
+    }
+
+    #[test]
+    fn unavailable_transport_never_performs_a_request() {
+        let transport = UnavailableTransport::new("生产传输层未接入");
+        for outcome in [
+            transport.execute(&sample_request()),
+            transport.send_file(&file_request()),
+        ] {
+            match outcome {
+                Err(NetdiskError::Network { detail }) => {
+                    assert!(detail.contains("生产传输层未接入"));
+                }
+                other => panic!("应返回 Network，实际 {other:?}"),
+            }
+        }
+        let mut sink: Vec<u8> = Vec::new();
+        match transport.download_to(&sample_request(), &mut sink) {
+            Err(NetdiskError::Network { detail }) => assert!(detail.contains("生产传输层未接入")),
+            other => panic!("应返回 Network，实际 {other:?}"),
+        }
+        assert!(sink.is_empty(), "占位传输层不得写入任何字节");
     }
 
     #[test]

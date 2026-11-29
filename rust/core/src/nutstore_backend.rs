@@ -50,6 +50,27 @@ impl SessionState {
     }
 }
 
+/// 本项目默认 User-Agent 的三个参数占位值。
+///
+/// 公式本身已由静态证据确认（HttpConfig.getUserAgent() 用
+/// String.format("%s-%s-%s-%s", "NutstoreApp-Android", Build.VERSION.RELEASE,
+/// Build.MODEL, versionName)）。但三个参数取自运行期 Build 字段，静态证据
+/// 无法确定具体取值，所以这里只给占位默认值，可由 with_user_agent 覆盖。
+///
+/// **不得把这些占位值当作已验证值对外声称。**
+pub const DEFAULT_UA_OS_RELEASE: &str = "android";
+pub const DEFAULT_UA_DEVICE_MODEL: &str = "netdiskhub";
+pub const DEFAULT_UA_APP_VERSION: &str = "0.0.0";
+
+/// 用占位参数拼出的默认 User-Agent。
+pub fn default_user_agent() -> String {
+    nutstore_wire::user_agent(
+        DEFAULT_UA_OS_RELEASE,
+        DEFAULT_UA_DEVICE_MODEL,
+        DEFAULT_UA_APP_VERSION,
+    )
+}
+
 /// 坚果云 Adapter。
 pub struct NutstoreBackend {
     transport: Arc<dyn HttpTransport>,
@@ -78,6 +99,12 @@ impl NutstoreBackend {
     /// 覆盖服务地址（企业版 / 自建域名场景）。
     pub fn with_host(mut self, host: impl Into<String>) -> Self {
         self.host = host.into();
+        self
+    }
+
+    /// 覆盖 User-Agent（登录与文件请求都会用它）。
+    pub fn with_user_agent(mut self, user_agent: impl Into<String>) -> Self {
+        self.user_agent = user_agent.into();
         self
     }
 

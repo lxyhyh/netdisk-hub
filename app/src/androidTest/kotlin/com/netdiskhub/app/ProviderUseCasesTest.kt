@@ -46,17 +46,63 @@ class ProviderUseCasesTest {
         throw IllegalStateException("unreachable")
     }
 
-    /** Provider 列表：两个 Mock 都能列出来，字段是通用概念。 */
+    /** Provider 列表：两个 Mock 与坚果云都能列出来，字段是通用概念。 */
     @Test
     fun providersAreListedGenerically() {
         val useCases = ProviderUseCases()
         try {
             val providers: List<ProviderSummary> = ok(Bg.call { useCases.providers() })
-            assertEquals(listOf("mock-alpha", "mock-beta"), providers.map { it.id })
-            assertEquals(listOf("Mock Alpha", "Mock Beta"), providers.map { it.displayName })
+            assertEquals(
+                listOf("mock-alpha", "mock-beta", "nutstore"),
+                providers.map { it.id },
+            )
+            assertEquals(
+                listOf("Mock Alpha", "Mock Beta", "坚果云"),
+                providers.map { it.displayName },
+            )
             assertEquals(listOf("password", "sms_code", "scan_code"), providers[0].authMethods)
             assertEquals(listOf("password", "sms_code"), providers[1].authMethods)
+            assertEquals(listOf("password"), providers[2].authMethods)
             assertTrue(providers.all { it.supportsCursor })
+        } finally {
+            useCases.close()
+        }
+    }
+
+    /** 枚举 Provider 不得产生任何网络请求：传输层未接入，登录必须报 Network。 */
+    @Test
+    fun nutstoreIsEnumerableWithoutTouchingTheNetwork() {
+        val useCases = ProviderUseCases()
+        try {
+            val providers = ok(Bg.call { useCases.providers() })
+            val nutstore = providers.first { it.id == "nutstore" }
+            assertEquals("坚果云", nutstore.displayName)
+
+            val handle =
+                useCases.openSession(
+                    "nutstore",
+                    AuthInput.Password(account = "someone@example.test", password = "secret"),
+                )
+            val error = err(handle)
+            assertEquals(ErrorKind.NETWORK, error.kind)
+            assertTrue("网络错误应可重试", error.isRetryable())
+            assertFalse(
+                "错误详情不得带出账号或密码",
+                error.detail.contains("secret") || error.detail.contains("someone@example.test"),
+            )
+        } finally {
+            useCases.close()
+        }
+    }
+
+    /** 坚果云只有账号密码路径：扫码必须报 Unsupported，而不是伪造成功能缺失以外的东西。 */
+    @Test
+    fun nutstoreRejectsScanLoginAsUnsupported() {
+        val useCases = ProviderUseCases()
+        try {
+            val result =
+                useCases.openSession("nutstore", AuthInput.ScanCode("ticket"))
+            assertEquals(ErrorKind.UNSUPPORTED, err(result).kind)
         } finally {
             useCases.close()
         }

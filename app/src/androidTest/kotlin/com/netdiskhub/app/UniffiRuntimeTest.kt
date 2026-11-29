@@ -80,7 +80,7 @@ class UniffiRuntimeTest {
     @Test
     fun t03_providerIdsAreExposed() {
         val ids = Bg.call { providerIds() }
-        assertEquals(listOf("mock-alpha", "mock-beta"), ids)
+        assertEquals(listOf("mock-alpha", "mock-beta", "nutstore"), ids)
     }
 
     /** 4. 分别创建两个 NetdiskClient。 */
@@ -210,6 +210,41 @@ class UniffiRuntimeTest {
             session.close()
         } finally {
             alpha.close()
+        }
+    }
+
+    /** 11. 坚果云已注册：可枚举、可构造，且构造与枚举都不产生任何网络请求。 */
+    @Test
+    fun t11_nutstoreClientIsRegisteredWithoutNetwork() {
+        val client = Bg.call { NetdiskClient("nutstore") }
+        try {
+            val info = Bg.call { client.info() }
+            assertEquals("nutstore", info.id)
+            assertEquals("坚果云", info.displayName)
+            assertEquals(listOf("password"), info.authMethods)
+            assertTrue(info.supportsCursor)
+
+            // 传输层未接入：登录必须报 Network，不能伪造成成功，也不能把账号密码带进错误里。
+            try {
+                Bg.call {
+                    client.connect(AuthInput.Password(account = "someone@example.test", password = "secret"))
+                }
+                fail("传输层未接入时登录竟然成功")
+            } catch (expected: NetdiskException.Network) {
+                assertTrue(expected.detail.contains("传输层"))
+                assertFalse("错误文案带出了账号", expected.detail.contains("someone@example.test"))
+                assertFalse("错误文案带出了密码", expected.detail.contains("secret"))
+            }
+
+            // 坚果云只有账号密码路径。
+            try {
+                Bg.call { client.connect(AuthInput.ScanCode(ticket = "any-ticket")) }
+                fail("坚果云不支持扫码，却登录成功了")
+            } catch (expected: NetdiskException.Unsupported) {
+                assertTrue(expected.detail.contains("暂不支持"))
+            }
+        } finally {
+            client.close()
         }
     }
 

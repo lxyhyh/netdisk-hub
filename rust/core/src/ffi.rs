@@ -11,12 +11,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::error::NetdiskError;
+use crate::http::{HttpTransport, UnavailableTransport};
 use crate::mock_alpha::MockAlpha;
 use crate::mock_beta::MockBeta;
 use crate::model::{
     AuthInput, ListOptions, Page, ProviderInfo, Quota, RemoteFile, RemotePath, TransferOpts,
     TransferReport,
 };
+use crate::nutstore_backend::NutstoreBackend;
 use crate::provider::{ProviderBackend, SessionContext};
 
 /// 已注册的 Provider 标识列表。Kotlin 用它渲染账号类型选择器。
@@ -31,7 +33,30 @@ fn normalize(path: &RemotePath) -> Result<RemotePath, NetdiskError> {
 
 #[uniffi::export]
 pub fn provider_ids() -> Vec<String> {
-    vec![MockAlpha::new().info().id, MockBeta::new().info().id]
+    vec![
+        MockAlpha::new().info().id,
+        MockBeta::new().info().id,
+        crate::nutstore_backend::PROVIDER_ID.to_string(),
+    ]
+}
+
+/// 坚果云 Provider 用的传输层。
+///
+/// 生产 HTTP 传输层（ADR-006）尚未获批与接入，这里返回占位实现：
+/// 它能构造、能被枚举，但**任何请求都会立刻失败**，不会产生真实的
+/// DNS / TCP / TLS 流量。等 ADR-006 获批并实现生产传输层后，只改这一个函数。
+fn nutstore_transport() -> Arc<dyn HttpTransport> {
+    Arc::new(UnavailableTransport::new(
+        "坚果云生产 HTTP 传输层尚未接入（ADR-006 待批准）",
+    ))
+}
+
+/// 构造坚果云 Adapter。创建时不发任何请求。
+fn nutstore_backend() -> NutstoreBackend {
+    NutstoreBackend::new(
+        nutstore_transport(),
+        crate::nutstore_backend::default_user_agent(),
+    )
 }
 
 /// 一次登录会话。
@@ -69,6 +94,7 @@ impl NetdiskClient {
         let backend: Arc<dyn ProviderBackend> = match provider_id.as_str() {
             "mock-alpha" => Arc::new(MockAlpha::new()),
             "mock-beta" => Arc::new(MockBeta::new()),
+            crate::nutstore_backend::PROVIDER_ID => Arc::new(nutstore_backend()),
             other => {
                 return Err(NetdiskError::NotFound {
                     path: format!("未知的 Provider：{other}"),
@@ -239,8 +265,52 @@ mod tests {
     fn provider_ids_are_stable() {
         assert_eq!(
             provider_ids(),
-            vec!["mock-alpha".to_string(), "mock-beta".to_string()]
+            vec![
+                "mock-alpha".to_string(),
+                "mock-beta".to_string(),
+                "nutstore".to_string(),
+            ]
         );
+    }
+
+    #[test]
+    fn nutstore_client_is_created_without_any_request() {
+        // 创建句柄与读 info 都不得发请求：占位传输层一旦被调用就会返回 Network，
+        // 而下面两步都必须正常返回。
+        let client = NetdiskClient::new("nutstore".to_string()).unwrap();
+        let info = client.info();
+        assert_eq!(info.id, "nutstore");
+        assert_eq!(info.display_name, "坚果云");
+        assert_eq!(info.auth_methods, vec!["password".to_string()]);
+        assert!(info.supports_cursor);
+    }
+
+    #[test]
+    fn nutstore_login_reports_network_instead_of_failing_silently() {
+        // 传输层未接入时必须给出明确的 Network 错误，不能伪造成功。
+        let client = NetdiskClient::new("nutstore".to_string()).unwrap();
+        match client.connect(&AuthInput::Password {
+            account: "someone@example.test".to_string(),
+            password: "secret".to_string(),
+        }) {
+            Ok(_) => panic!("传输层未接入时登录不得成功"),
+            Err(NetdiskError::Network { detail }) => {
+                assert!(detail.contains("传输层"), "实际 {detail}");
+            }
+            Err(other) => panic!("应为 Network，实际 {other:?}"),
+        }
+    }
+
+    #[test]
+    fn nutstore_rejects_non_password_auth_before_any_request() {
+        let client = NetdiskClient::new("nutstore".to_string()).unwrap();
+        match client.connect(&AuthInput::ScanCode {
+            ticket: "ticket".to_string(),
+        }) {
+            Ok(_) => panic!("坚果云只有账号密码路径"),
+            Err(NetdiskError::Unsupported { .. }) => {}
+            Err(other) => panic!("应为 Unsupported，实际 {other:?}"),
+        }
     }
 
     #[test]

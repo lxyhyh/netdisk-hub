@@ -15,7 +15,7 @@ import os
 import sys
 import xml.etree.ElementTree as ET
 
-EXPECTED_MIN = 22
+EXPECTED_MIN = 25
 
 T003 = [
     "t01_nativeLibrariesAreLoaded",
@@ -28,6 +28,12 @@ T003 = [
     "t08_betaScanLoginIsUnsupported",
     "t09_errorsCrossTheUniffiBoundary",
     "t10_credentialsNeverReachLogcat",
+]
+
+T201B = [
+    "nutstoreIsEnumerableWithoutTouchingTheNetwork",
+    "nutstoreRejectsScanLoginAsUnsupported",
+    "t11_nutstoreClientIsRegisteredWithoutNetwork",
 ]
 
 T103 = [
@@ -93,7 +99,7 @@ def main() -> int:
         print("::error::只跑了 %d 条用例，少于预期的 %d 条" % (tests, EXPECTED_MIN))
         rc = 1
 
-    missing = [name for name in (T003 + T103) if name not in names]
+    missing = [name for name in (T003 + T103 + T201B) if name not in names]
     if missing:
         print("::error::缺少这些用例的结果: %s" % ", ".join(missing))
         rc = 1
