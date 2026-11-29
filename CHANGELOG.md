@@ -4,6 +4,51 @@
 
 ## [未发布]
 
+### T-201b 阶段三 / 四：流式传输接口 + 坚果云 Provider 注册（2026-11-29）
+
+**结论：HTTP 传输层已从「整文件读进内存」改为流式接口（上传从本地文件流读取、下载直接写目标文件），坚果云已注册进 `provider_ids()` 与 `NetdiskClient::new`。但生产 HTTP 传输层仍未实现 —— ADR-006 待批准，`nutstore_transport()` 返回 `UnavailableTransport`，登录明确报 `Network`。本批没有发出任何真实请求。**
+
+#### 新增
+
+- `rust/core/src/http.rs`：`RequestBody` 枚举（`Bytes` / `File`）、`HttpTransport::send_file` 与 `download_to`（默认实现返回 `Unsupported`）、`StreamResponse { status, bytes, error_body }`、`MAX_ERROR_BODY = 8 * 1024`、`truncate_error_body`、`UnavailableTransport`（三方法恒返回 `Network`，不 DNS、不发 TCP、不读文件）。
+- `rust/core/src/local_file.rs`：`DownloadStream`、`StreamFailure`、`stream_download`（响应流直接写目标文件，失败交回 status + 错误体给 Adapter 映射）、`file_body`、`payload_size`。`read_payload`（整文件读入内存的入口）已删除。
+
+#### 修改
+
+- `rust/core/src/nutstore_backend.rs`：上传走 `payload_size` + `file_body` + `send_file`；下载走 `stream_download`；**`options.overwrite == true` 在任何请求之前直接返回 `Unsupported`**（`pup=1` 语义未确认）；新增 `DEFAULT_UA_OS_RELEASE` / `DEFAULT_UA_DEVICE_MODEL` / `DEFAULT_UA_APP_VERSION` / `default_user_agent()` / `with_user_agent()`，文档注释明确这些是占位默认值而非已验证值。
+- `rust/core/src/nutstore_files.rs`、`nutstore_wire.rs`：`upload_request` 的 payload 参数改为 `RequestBody`。
+- `rust/core/src/ffi.rs`：`provider_ids()` 增加 `nutstore`；`NetdiskClient::new` 增加匹配分支；新增私有 `nutstore_transport()` 与 `nutstore_backend()`；新增 3 条测试（构造不触网 / 登录报 Network 且不带凭据 / 非密码认证报 Unsupported）。
+- `app/src/main/AndroidManifest.xml`：新增 `android.permission.INTERNET`，注释写明请求只由用户显式操作触发。
+- `app/src/androidTest/.../UniffiRuntimeTest.kt`：`t03` 断言改为三个 id；新增 `t11_nutstoreClientIsRegisteredWithoutNetwork`。
+- `app/src/androidTest/.../ProviderUseCasesTest.kt`：`providersAreListedGenerically` 改为三个 id / 三个 displayName / `authMethods`；新增 `nutstoreIsEnumerableWithoutTouchingTheNetwork` 与 `nutstoreRejectsScanLoginAsUnsupported`。
+- `scripts/verify-android-test-results.py`：`EXPECTED_MIN` 22 → 25，新增 `T201B` 用例名清单。
+- `scripts/verify-rust-tests.py`：`MIN_PASSED` 104 → 124。
+
+#### 测试与 CI
+
+| 项 | 结果 |
+|---|---|
+| Rust 单元测试 | **124 passed**（原 104） |
+| clippy | `cargo clippy --workspace --locked --all-targets -- -D warnings` 0 告警 |
+| rustfmt | `cargo fmt --all -- --check` 干净 |
+| Android 仪器测试 | **25 条**全绿（原 22） |
+| build / rust / test | run `46226392399` / `46226392446` / `46226392415`，全 success |
+| quality-gate（手动 dispatch） | run `46226924559` success；`lint exit=0`、`kotlin totals: tests=32 failures=0 errors=0 skipped=0`、`crap: methods=84 over_threshold=0 threshold=6.00`、`rust totals: suites=2 passed=124 failed=0` |
+| 双 ABI 原生库 | 沿用既有断言，未退化 |
+
+#### 提交
+
+- `66a39a9` refactor(core): HTTP 传输层改为流式接口，上传下载不再整文件缓冲（6 文件 +592/−62）
+- `5813ecf` feat(core): 注册坚果云 Provider（传输层未接入时明确报 Network）（8 文件 +260/−9）
+
+#### 说明
+
+1. **生产传输层仍未实现**：ADR-006 尚未获批准，本轮未新增任何 HTTP 客户端依赖。`UnavailableTransport` 的三方法全部直接返回 `Network`，测试 `unavailable_transport_never_performs_a_request` 断言 sink 保持为空。
+2. **流式只在离线层面验证**：`send_file` / `download_to` 的行为由 `RecordingTransport` 与单元测试覆盖，没有经过任何真实网络流。
+3. **覆盖上传仍关闭**：`pup=1` 语义未确认，`overwrite == true` 在发出任何请求前返回 `Unsupported`，并有测试 `overwrite_upload_is_rejected_before_any_request` 断言只发出登录与用户信息两次请求。
+4. **未发真实请求**：本批没有登录真实账号、没有发验证码、没有上传下载删除，CI 也没有连接真实网盘。
+5. **Kotlin UseCase 未改动**：`ProviderUseCases.kt` 未新增任何坚果云专有判断。
+
 ### MVP 正式锁定 + 百度登录路径口径校正 + ADR-006（2026-11-29）
 
 **结论：T-005R 的 Go 判定获用户批准，MVP 正式锁定坚果云（第一家）+ 百度网盘（第二家）。同时把百度「原生登录可行」这一判定按 A/B/C 三条路径分开记录——A 账号密码尚不具备完整独立实现条件、B 短信仍需攻关、C 扫码为优先实现路径。本批为纯文档，没有任何代码、依赖或网络请求。**

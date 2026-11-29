@@ -1,6 +1,6 @@
 # 任务卡（TASKS）
 
-- 最后更新：2026-11-29（**MVP 正式锁定**：T-005R 的 Go 判定获用户批准，MVP 锁定坚果云（第一家）+ 百度网盘（第二家），`docs/SCOPE.md` §4.1 已落定；百度登录路径按 A/B/C 分档校正——A 尚不具备完整独立实现条件、B 仍需攻关、C 为优先实现路径；新增 **T-201b 坚果云生产 HTTP 传输层**任务卡，ADR-006 提案待批准，未新增任何 HTTP 客户端依赖。<br>此前：2026-11-28（**T-003 / T-103 完成**：仪器测试在 CI 真实跑通 —— `build` run 46150707856 于 API 36 模拟器上 22 条用例全绿（T-003 十项 + T-103 十二项），APK 产物已下载核验；期间记录 android-37 镜像 RegionSampling 崩溃与三条测试自身缺陷的修复。<br>此前：2026-11-28（**T-101 / T-102 完成**：统一 Provider 接口（模型 / 认证输入 / 不透明会话 / 十类统一错误 / 九项操作 / UniFFI 句柄导出）与两个行为不同的 MockProvider 已落地，Rust 单元测试 12 个全绿（含同一套契约测试对两个实现各跑一遍），CI 新增 Rust 测试步骤且 Android 构建与双 ABI 检查未受影响。<br>此前：2026-11-28（**T-006 最终一致性校正完成**：`t_cuid`/`t_appname` 字段来源更正（索引 38/39 曾写反）、`i()` 已确认进入最终请求、`sf_zid` 七分支与 62 位常量已闭环、验证码 WebView 与坚果云 R27 统一口径并新增「A 密码路径同样存在 50052 挑战分支」；三路径档位不变（A 可行 / B 需攻关 / C 可行）；T-005 历史 No-Go 未改写、MVP 未锁定、未启动阶段 2。<br>此前：2026-11-28（**T-006 补充收口完成**：`libbaiduprotect_sec.so` 已闭环、短信发码已取证但 **B 路径降级为「需攻关」**、扫码 `hostDeviceId` 已闭环为「官方不生成」、`cuid` 官方算法已定位；百度整体仍判「原生登录可行」但成立路径收窄为 A/C；T-005 历史 No-Go 未改写、MVP 未锁定。<br>此前：2026-11-28（T-006 完成：百度改判「原生登录可行（静态可行，动态未验证）」，硬准入数量 1 → 2；T-005 的历史 No-Go 结论未改写、MVP 未锁定；此前 T-002c / T-002d / T-005 完成、T-002e 第 3 轮已归档）
+- 最后更新：2026-11-29（**T-201b 阶段三 / 四完成**：HTTP 传输层已改为流式接口（`send_file` / `download_to`），上传不再整文件进内存；坚果云已注册进 `provider_ids()` 与 `NetdiskClient::new`，构造与枚举不触网；生产 ureq 传输层仍待 ADR-006 批准，当前以 `UnavailableTransport` 占位并在登录时明确返回 `Network`。<br>此前：2026-11-29（**MVP 正式锁定**：T-005R 的 Go 判定获用户批准，MVP 锁定坚果云（第一家）+ 百度网盘（第二家），`docs/SCOPE.md` §4.1 已落定；百度登录路径按 A/B/C 分档校正——A 尚不具备完整独立实现条件、B 仍需攻关、C 为优先实现路径；新增 **T-201b 坚果云生产 HTTP 传输层**任务卡，ADR-006 提案待批准，未新增任何 HTTP 客户端依赖。<br>此前：2026-11-28（**T-003 / T-103 完成**：仪器测试在 CI 真实跑通 —— `build` run 46150707856 于 API 36 模拟器上 22 条用例全绿（T-003 十项 + T-103 十二项），APK 产物已下载核验；期间记录 android-37 镜像 RegionSampling 崩溃与三条测试自身缺陷的修复。<br>此前：2026-11-28（**T-101 / T-102 完成**：统一 Provider 接口（模型 / 认证输入 / 不透明会话 / 十类统一错误 / 九项操作 / UniFFI 句柄导出）与两个行为不同的 MockProvider 已落地，Rust 单元测试 12 个全绿（含同一套契约测试对两个实现各跑一遍），CI 新增 Rust 测试步骤且 Android 构建与双 ABI 检查未受影响。<br>此前：2026-11-28（**T-006 最终一致性校正完成**：`t_cuid`/`t_appname` 字段来源更正（索引 38/39 曾写反）、`i()` 已确认进入最终请求、`sf_zid` 七分支与 62 位常量已闭环、验证码 WebView 与坚果云 R27 统一口径并新增「A 密码路径同样存在 50052 挑战分支」；三路径档位不变（A 可行 / B 需攻关 / C 可行）；T-005 历史 No-Go 未改写、MVP 未锁定、未启动阶段 2。<br>此前：2026-11-28（**T-006 补充收口完成**：`libbaiduprotect_sec.so` 已闭环、短信发码已取证但 **B 路径降级为「需攻关」**、扫码 `hostDeviceId` 已闭环为「官方不生成」、`cuid` 官方算法已定位；百度整体仍判「原生登录可行」但成立路径收窄为 A/C；T-005 历史 No-Go 未改写、MVP 未锁定。<br>此前：2026-11-28（T-006 完成：百度改判「原生登录可行（静态可行，动态未验证）」，硬准入数量 1 → 2；T-005 的历史 No-Go 结论未改写、MVP 未锁定；此前 T-002c / T-002d / T-005 完成、T-002e 第 3 轮已归档）
 - 一个任务一节
 
 ## 编号索引
@@ -23,7 +23,7 @@
 | T-103 | Kotlin UseCase 层与契约测试 | 1 | **已完成** |
 | T-104 | CRAP ≤6 与 lint / typecheck / test 门禁接入 | 1 | **已完成** |
 | T-201 | 坚果云原生登录与文件操作离线实现 | 2 | **离线实现完成，未注册进 Provider 列表** |
-| T-201b | 坚果云生产 HTTP 传输层（ADR-006 + 流式传输 + 注册 Provider） | 2 | **进行中**（ADR-006 待批准，未新增依赖） |
+| T-201b | 坚果云生产 HTTP 传输层（ADR-006 + 流式传输 + 注册 Provider） | 2 | **进行中**（阶段三/四已完成；生产传输层等 ADR-006 批准） |
 
 **编号规则**
 
@@ -1883,7 +1883,7 @@ query 带 `sndId` / `sndMagic` / `path` / `list=true` / 可选 `etag` / 可选 `
 ## T-201b（阶段2）：坚果云生产 HTTP 传输层
 
 **阶段**：阶段2
-**状态**：**进行中 —— ADR-006 提案待批准，未新增任何 HTTP 客户端依赖**（2026-11-29）
+**状态**：**进行中 —— 阶段三（流式）与阶段四（注册）已完成并经 CI 验证；阶段二（生产传输层）等 ADR-006 批准，未新增任何 HTTP 客户端依赖**（2026-11-29）
 **依赖**：T-201（坚果云离线实现）、T-005R（MVP 已批准）
 **优先级**：阶段 2 当前唯一任务
 
@@ -1900,8 +1900,8 @@ query 带 `sndId` / `sndMagic` / `path` / `list=true` / 可选 `etag` / 可选 `
 |---|---|---|
 | 一 | HTTP 技术方案 ADR（`docs/ADR/ADR-006-rust-http-client.md`） | **已完成，待批准** |
 | 二 | 生产传输层实现（仅 HTTPS、证书校验、超时不带敏感信息、重定向策略） | 未开始（等 ADR 批准） |
-| 三 | 流式上传 / 下载（不整文件进内存） | 未开始（等 ADR 批准） |
-| 四 | 注册进 `provider_ids()` / `NetdiskClient::new` | 未开始（等传输层就绪） |
+| 三 | 流式上传 / 下载（不整文件进内存） | **已完成**（commit `66a39a9`，未新增依赖） |
+| 四 | 注册进 `provider_ids()` / `NetdiskClient::new` | **已完成**（commit `5813ecf`） |
 
 ### 三条硬约束（来自任务书）
 
@@ -1917,12 +1917,12 @@ query 带 `sndId` / `sndMagic` / `path` / `list=true` / 可选 `etag` / 可选 `
 - [ ] 重定向默认不跟随；`Authorization` 不泄漏给非预期主机（有测试）
 - [ ] 超时、证书错误、HTTP 错误、重定向、响应体超限均有测试
 - [ ] 错误映射为 `NetdiskError::Network`，文本不含请求头 / 请求体 / 密码 / token / cookie / 完整签名 URL（有测试）
-- [ ] 上传从本地文件流式读取、下载流式写入目标文件（有测试），失败时清理临时文件
-- [ ] 流式完成前上传 / 下载返回 `Unsupported`（有测试）
-- [ ] `provider_ids()` 返回 `["mock-alpha","mock-beta","nutstore"]`，且构造 `NetdiskClient("nutstore")` 不触发任何网络请求（有测试）
-- [ ] 两条既有仪器测试断言同步更新，MockAlpha / MockBeta 行为不回退
-- [ ] Kotlin UseCase 不新增坚果云专有判断
-- [ ] 双 ABI 构建成功、CRAP ≤ 6、lint / typecheck / test / quality-gate 全绿（CI 实测）
+- [x] 上传从本地文件流式读取、下载流式写入目标文件（有测试），失败时清理临时文件 —— 接口与 Adapter 已完成；**真实网络下的流式行为尚未验证**（无生产传输层）
+- [x] 流式完成前上传 / 下载返回 `Unsupported`（有测试） —— 默认真实传输层未实现即返回 Unsupported；当前 `UnavailableTransport` 在位时上传下载报 `Network`
+- [x] `provider_ids()` 返回 `["mock-alpha","mock-beta","nutstore"]`，且构造 `NetdiskClient("nutstore")` 不触发任何网络请求（有测试）
+- [x] 两条既有仪器测试断言同步更新，MockAlpha / MockBeta 行为不回退 —— CI 实测 25 条仪器测试全绿（run 46226392399）
+- [x] Kotlin UseCase 不新增坚果云专有判断 —— `ProviderUseCases.kt` 未改动
+- [x] 双 ABI 构建成功、CRAP ≤ 6、lint / typecheck / test / quality-gate 全绿（CI 实测） —— build 46226392399 / rust 46226392446 / test 46226392415 / quality-gate 46226924559 全 success
 
 ### 明确不做
 
@@ -1938,6 +1938,24 @@ query 带 `sndId` / `sndMagic` / `path` / `list=true` / 可选 `etag` / 可选 `
 - 新增静态库后 16 KB 页对齐是否仍满足。
 - `zid` 兜底值、`hostDeviceId` 缺席等服务端接受度（属百度侧，本任务不涉及）。
 - 坚果云服务端是否接受本项目构造的全部请求（本批不验证）。
+
+### 完成情况（2026-11-29，阶段三 / 四）
+
+| 项 | 内容 |
+|---|---|
+| commit | `66a39a9` 流式接口改造（6 文件 +592/−62）／`5813ecf` 注册 Provider（8 文件 +260/−9） |
+| 传输层接口 | `HttpRequest.body` 改为 `RequestBody`（`Bytes` / `File`）；`HttpTransport` 新增 `send_file` 与 `download_to`，默认实现返回 `Unsupported` |
+| 上传 | 从本地文件流式读取（`local_file::file_body`），只按 metadata 校验大小（`payload_size`），不再整文件读进内存 |
+| 下载 | 响应流直接写目标文件（`local_file::stream_download`），失败时把 status + 错误体交回 Adapter 映射，并清理临时文件 |
+| 覆盖上传 | `options.overwrite == true` 在**任何请求之前**直接返回 `Unsupported`（`pup=1` 语义未确认） |
+| 生产传输层 | **未实现**。`ffi.rs` 的 `nutstore_transport()` 返回 `UnavailableTransport`，登录明确报 `Network`，不发 DNS / TCP / 读文件 |
+| 注册 | `provider_ids()` = `["mock-alpha","mock-beta","nutstore"]`；`NetdiskClient::new("nutstore")` 走 `nutstore_backend()`，构造不触网 |
+| Manifest | 新增 `android.permission.INTERNET`，注释写明请求只由用户显式操作触发 |
+| 仪器测试 | 22 → **25** 条（`t11_nutstoreClientIsRegisteredWithoutNetwork`、`nutstoreIsEnumerableWithoutTouchingTheNetwork`、`nutstoreRejectsScanLoginAsUnsupported`） |
+| Rust 测试 | 104 → **124** passed（`scripts/verify-rust-tests.py` 的 `MIN_PASSED` 同步为 124） |
+| CI | build `46226392399` success / rust `46226392446` success / test `46226392415` success / quality-gate `46226924559` success |
+
+**仍然没有做的事**：没有发出任何真实请求；没有登录真实账号；没有实现验证码或二次验证交互；`machine_name` 仍是本项目的临时自有标识；User-Agent 参数仍是占位默认值且可配置。
 
 ---
 ## 阶段 0：控制面与接口侦察
@@ -1967,7 +1985,7 @@ query 带 `sndId` / `sndMagic` / `path` / `list=true` / 可选 `etag` / 可选 `
 ## 阶段 2：单网盘纵向切片
 
 - **T-201 首个网盘登录（原生协议）（离线实现完成：登录 + 九项文件操作已按官方协议在 Rust Adapter 落地，104 个 Rust 单测全绿；**未联网、未注册进 provider_ids()**）**
-- **T-201b 坚果云生产 HTTP 传输层（进行中：ADR-006 提案待批准；获批后实现传输层、流式上传下载、注册 Provider）**
+- **T-201b 坚果云生产 HTTP 传输层（进行中：流式传输接口与 Provider 注册已完成并经 CI 验证；ADR-006 提案待批准，获批后实现生产传输层）**
 - T-202 列目录 / 下载
 - T-203 上传（含分片）
 - T-204 删除 / 重命名 / 新建文件夹

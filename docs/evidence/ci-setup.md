@@ -927,3 +927,47 @@ Rust 版本、cargo-ndk、NDK、Gradle、AGP、Kotlin、JNA 版本与 `app/build
 ```
 PASS: 6 个原生库通过 清单 / ELF / PT_LOAD 16 KB 对齐 / GNU_RELRO 官方条件 / ZIP 页对齐 / 符号 检查
 ```
+---
+## 12. T-201b 运行记录（流式传输接口 + 坚果云 Provider 注册）
+
+两个 commit 都由 CI 实跑验证，**没有任何一步连接真实网盘服务**。
+
+| 项 | 实测值 |
+|---|---|
+| commit A | `66a39a9` refactor(core): HTTP 传输层改为流式接口，上传下载不再整文件缓冲（6 文件 +592/−62） |
+| commit B | `5813ecf` feat(core): 注册坚果云 Provider（传输层未接入时明确报 Network）（8 文件 +260/−9） |
+| push | `c9bc0f1..5813ecf  master -> master` |
+
+### 12.1 各 workflow 结果（对应 commit `5813ecf`）
+
+| Workflow | Run ID | 结论 | 关键实测输出 |
+|---|---|---|---|
+| `build` | `46226392399` | success | 仪器测试 `tests=25 failures=0 errors=0 skipped=0`；artifact `android-instrumented-test-reports` ID 15296416700 / 180801 B |
+| `rust` | `46226392446` | success | — |
+| `test` | `46226392415` | success | — |
+| `quality-gate`（手动 dispatch） | `46226924559` | success | rust：`rust totals: suites=2 passed=124 failed=0`，clippy 与 rustfmt 步骤通过；android：`lint exit=0`、`kotlin totals: tests=32 failures=0 errors=0 skipped=0`、`crap: methods=84 over_threshold=0 threshold=6.00` |
+
+quality-gate 的 rust job artifact `quality-gate-rust` ID 15296590143 / 40485 B。
+
+### 12.2 仪器测试从 22 条增到 25 条
+
+`scripts/verify-android-test-results.py` 的 `EXPECTED_MIN` 由 22 提到 25，并新增 `T201B` 用例名清单：
+
+| 用例 | 断言内容 |
+|---|---|
+| `t11_nutstoreClientIsRegisteredWithoutNetwork` | `info.id`/`displayName`/`authMethods`/`supportsCursor`；登录报 `NetdiskException.Network` 且 detail 不含账号密码；扫码报 `Unsupported` |
+| `nutstoreIsEnumerableWithoutTouchingTheNetwork` | `openSession` 得 `ErrorKind.NETWORK`、`isRetryable()` 为真、detail 不含 secret 与账号 |
+| `nutstoreRejectsScanLoginAsUnsupported` | `ErrorKind.UNSUPPORTED` |
+
+既有 `t03` 与 `providersAreListedGenerically` 的断言同步改为三个 id / 三个 displayName（含「坚果云」）；MockAlpha 与 MockBeta 的既有断言未放松。
+
+### 12.3 Rust 测试 104 → 124
+
+`scripts/verify-rust-tests.py` 的 `MIN_PASSED` 同步提到 124。新增覆盖包括：`handle` 大小写、无 body、文件体不入内存、缓冲式传输拒绝文件体、`send_file` 要求文件体、流式落 sink、错误信封不写 sink、默认方法返回 `Unsupported`、错误体截断到 `MAX_ERROR_BODY`（8 KiB）、`UnavailableTransport` 绝不发起请求。
+
+### 12.4 本批**没有**证明的事
+
+- 生产 HTTP 传输层未实现（ADR-006 待批准），`ffi.rs` 的 `nutstore_transport()` 返回 `UnavailableTransport`，登录明确报 `Network`。
+- 流式上传 / 下载只在 `RecordingTransport` 与单元测试层面验证，**没有经过任何真实网络流**。
+- 覆盖上传在 `options.overwrite == true` 时直接返回 `Unsupported`，`pup=1` 语义仍未确认。
+- 超时、证书错误、重定向、响应体超限等生产传输层测试**尚未存在**（依赖未实现的生产传输层）。
