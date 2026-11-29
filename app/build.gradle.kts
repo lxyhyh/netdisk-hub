@@ -249,6 +249,12 @@ android {
         release {
             isMinifyEnabled = false
         }
+        debug {
+            // T-104 Gate 4 的数据来源：JVM 单测覆盖率。
+            // AGP 9 里旧的 isTestCoverageEnabled 已废弃，改名为 enableUnitTestCoverage。
+            // 只有 debug 打开：release 不需要，也不希望 release 产物带 JaCoCo 插桩。
+            enableUnitTestCoverage = true
+        }
     }
 
     compileOptions {

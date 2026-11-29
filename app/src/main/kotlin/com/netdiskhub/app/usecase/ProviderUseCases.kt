@@ -216,8 +216,18 @@ class ProviderUseCases : AutoCloseable {
     }
 
     private fun requireBackgroundThread(operation: String) {
-        if (Looper.myLooper() != null && Looper.myLooper() === Looper.getMainLooper()) {
+        if (isMainThread()) {
             throw MainThreadViolationException(operation)
         }
+    }
+
+    /**
+     * 宿主线程判定。抽成独立函数有两个原因：
+     * 1. 主线程检查是唯一一处直接依赖 android.os.Looper 的地方，集中后好盯；
+     * 2. 分支判断与抛异常拆开，圈复杂度各自变小，便于满足 CRAP 门禁。
+     */
+    private fun isMainThread(): Boolean {
+        val current = Looper.myLooper() ?: return false
+        return current === Looper.getMainLooper()
     }
 }

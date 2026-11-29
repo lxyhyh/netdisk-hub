@@ -1,0 +1,279 @@
+name: quality-gate
+
+# T-104：阶段 1 的常规质量门禁（PR 触发 + 手动触发，不随每次 push 跑）。
+#
+# 为什么不上 push：build.yml 已经覆盖每次 push 的「APK 能打出来」；本 workflow
+# 要跑 lint / 覆盖率 / CRAP / clippy / fmt，单次 8-12 分钟，挂在每次 push 上会把
+# 反馈延迟拉长。阶段 1 的合入路径是 PR，门禁挂在 PR 上才拦得住东西。
+#
+# 门禁项（任一不满足即非零退出，不接受「警告也算过」）：
+#   1. Android Lint 无 error                :app:lintDebug（AGP 内置，不引第三方 lint 工具）
+#   2. Kotlin 主源码与测试源码都能编译        :app:compileDebugKotlin :app:compileDebugUnitTestKotlin
+#   3. Kotlin JVM 单测全绿且用例数达标        scripts/verify-jvm-tests.py
+#   4. Kotlin 手写代码 CRAP <= 6             scripts/tool-compat/crap_from_jacoco.py
+#   5. Rust 单测全绿且用例数达标              scripts/verify-rust-tests.py
+#   6. Rust CRAP <= 6                        cargo crap --fail-above
+#   7. clippy 无告警、rustfmt 无差异          cargo clippy -D warnings / cargo fmt --check
+#
+# 阶段 1 不卡变异率（见 docs/SCOPE.md 与 docs/TASKS.md 的阶段门禁表）：cargo-mutants
+# 与 pitest 只在 tool-compat.yml 里证明「工具能跑」，不作为本 workflow 的门禁项。
+#
+# 为什么这里也要装 NDK / Rust / cargo-ndk：:app 的主源码 import 了 UniFFI 生成的
+# Kotlin 绑定，绑定又要从 cargo-ndk 产出的 cdylib 里反推。要编译 :app 的任何源码
+# 都离不开这条 Rust 交叉编译链，与 test.yml 同理，不是冗余步骤。
+
+on:
+  pull_request:
+    branches: [ master ]
+  workflow_dispatch:
+
+concurrency:
+  group: quality-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android-quality:
+    name: android quality (lint / typecheck / test / CRAP)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 9.7.0
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.7.0'
+
+      - name: Install Android SDK platform 37, build-tools 36, NDK r30
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "${ANDROID_HOME:?}" -maxdepth 4 -type f -name sdkmanager | head -n 1)"
+          fi
+          echo "sdkmanager = $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-37.0" "build-tools;36.0.0" "ndk;30.0.16248370"
+          ln -sfn "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+          NDK_DIR="${ANDROID_HOME}/ndk/30.0.16248370"
+          test -d "$NDK_DIR" || { echo "::error::missing $NDK_DIR"; exit 1; }
+          NDK_REV="$(grep '^Pkg.Revision' "$NDK_DIR/source.properties" | sed 's/.*= *//')"
+          if [ "$NDK_REV" != "30.0.16248370" ]; then
+            echo "::error::NDK revision mismatch: got $NDK_REV"
+            exit 1
+          fi
+          {
+            echo "ANDROID_NDK_HOME=$NDK_DIR"
+            echo "ANDROID_NDK_ROOT=$NDK_DIR"
+            echo "ANDROID_NDK=$NDK_DIR"
+          } >> "$GITHUB_ENV"
+
+      - name: Install Rust 1.100.0 with Android targets
+        uses: dtolnay/rust-toolchain@1.100.0
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+          components: clippy,rustfmt,llvm-tools-preview
+
+      - name: Install cargo-ndk 4.1.2
+        run: cargo install cargo-ndk --version 4.1.2 --locked
+
+      - name: Verify toolchain versions
+        run: |
+          set -euo pipefail
+          RUSTC_VER="$(rustc -V)"
+          echo "rustc: $RUSTC_VER"
+          echo "cargo: $(cargo -V)"
+          echo "NDK  : $ANDROID_NDK_HOME"
+          case "$RUSTC_VER" in
+            "rustc 1.100.0 "*) ;;
+            *) echo "::error::unexpected rustc: $RUSTC_VER"; exit 1 ;;
+          esac
+          cargo ndk --version | grep -q "cargo-ndk 4.1.2" \
+            || { echo "::error::unexpected cargo-ndk version"; exit 1; }
+          cargo clippy --version || { echo "::error::clippy missing"; exit 1; }
+          cargo fmt --version || { echo "::error::rustfmt missing"; exit 1; }
+          echo "java: $(java -version 2>&1 | head -n 1)"
+
+      - name: Gate 1 - Android Lint
+        run: |
+          set -uo pipefail
+          mkdir -p /tmp/quality
+          set +e
+          gradle :app:lintDebug --no-daemon --stacktrace 2>&1 | tee /tmp/quality/lint.log
+          RC=${PIPESTATUS[0]}
+          set -e
+          echo "lint exit=$RC"
+          # AGP 的 lint abortOnError 默认为 true：有 error 级问题时任务本身就会失败。
+          # 这里不再二次判定，只把退出码透传，避免两套口径打架。
+          exit "$RC"
+
+      - name: Gate 2 - Kotlin typecheck (main + unit test sources)
+        run: |
+          set -uo pipefail
+          set +e
+          gradle :app:compileDebugKotlin :app:compileDebugUnitTestKotlin \
+            --no-daemon --stacktrace 2>&1 | tee /tmp/quality/compile.log
+          RC=${PIPESTATUS[0]}
+          set -e
+          echo "compile exit=$RC"
+          exit "$RC"
+
+      - name: Gate 3 - Kotlin JVM unit tests
+        run: |
+          set -uo pipefail
+          set +e
+          gradle :app:testDebugUnitTest --no-daemon --stacktrace 2>&1 | tee /tmp/quality/test.log
+          RC=${PIPESTATUS[0]}
+          set -e
+          echo "unit test exit=$RC"
+          exit "$RC"
+
+      - name: Gate 3b - Assert Kotlin test counts and required cases
+        run: python3 scripts/verify-jvm-tests.py
+
+      - name: Gate 4 - Kotlin CRAP <= 6
+        run: |
+          set -uo pipefail
+          # enableUnitTestCoverage 已在 app/build.gradle.kts 的 debug buildType 打开，
+          # 这里生成 XML 报告并交给 crap_from_jacoco.py 计算。
+          set +e
+          gradle :app:createDebugUnitTestCoverageReport --no-daemon --stacktrace 2>&1 \
+            | tee /tmp/quality/coverage.log
+          COV_RC=${PIPESTATUS[0]}
+          set -e
+          if [ "$COV_RC" -ne 0 ]; then
+            echo "::error::coverage report task failed (rc=$COV_RC)"
+            # 任务名随 AGP 版本可能变（createDebugUnitTestCoverageReport 是惯例命名），
+            # 失败时把真实可选任务打出来，省掉下一轮只看一堆 stacktrace 的排查成本。
+            gradle :app:tasks --all --no-daemon 2>/dev/null \
+              | grep -i -E 'coverage|jacoco' | head -n 30 || true
+            exit "$COV_RC"
+          fi
+          set -euo pipefail
+          XML="$(find app/build/reports/coverage -name "report.xml" | head -n 1)"
+          test -n "$XML" || { echo "::error::jacoco report.xml not found"; exit 1; }
+          echo "jacoco xml: $XML ($(wc -c < "$XML") bytes)"
+          cp "$XML" /tmp/quality/jacoco-report.xml
+          # include / exclude 缺一不可：com.netdiskhub.core.* 是 UniFFI 生成的绑定，
+          # ProviderProbe 是纯编译期探针（宿主机没有可执行路径，覆盖率恒 0）。
+          # 不排除它们，门禁永远红，且红的原因与手写代码质量无关。
+          python3 scripts/tool-compat/crap_from_jacoco.py /tmp/quality/jacoco-report.xml \
+            --threshold 6 \
+            --include com.netdiskhub.app \
+            --exclude com.netdiskhub.app.ProviderProbe \
+            --top 20 --json /tmp/quality/kotlin-crap.json | tee /tmp/quality/kotlin-crap.txt
+
+      - name: Collect android quality reports
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/quality/android
+          cp /tmp/quality/*.log /tmp/quality/*.txt /tmp/quality/*.json /tmp/quality/*.xml \
+            /tmp/quality/android/ 2>/dev/null || true
+          cp -r app/build/reports/lint-results-debug.html /tmp/quality/android/ 2>/dev/null || true
+          cp -r app/build/reports/tests /tmp/quality/android/tests 2>/dev/null || true
+          ls -la /tmp/quality/android | head -30
+
+      - name: Upload android quality reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quality-gate-android
+          path: /tmp/quality/android/**
+          if-no-files-found: warn
+
+  rust-quality:
+    name: rust quality (test / CRAP / clippy / fmt)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust 1.100.0 with llvm-tools
+        uses: dtolnay/rust-toolchain@1.100.0
+        with:
+          components: clippy,rustfmt,llvm-tools-preview
+
+      - name: Install cargo-llvm-cov 0.9.2 and cargo-crap 0.10.0
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov@0.9.2,cargo-crap@0.10.0
+
+      - name: Verify rust tool versions
+        run: |
+          set -euo pipefail
+          echo "rustc: $(rustc -V)"
+          cargo llvm-cov --version | tee /tmp/llvm-cov-version.txt
+          cargo crap --version | tee /tmp/crap-version.txt
+          grep -q "cargo-llvm-cov 0.9.2" /tmp/llvm-cov-version.txt \
+            || { echo "::error::cargo-llvm-cov version mismatch"; exit 1; }
+          grep -q "cargo-crap 0.10.0" /tmp/crap-version.txt \
+            || { echo "::error::cargo-crap version mismatch"; exit 1; }
+
+      - name: Gate 5 - Rust unit tests
+        run: |
+          set -uo pipefail
+          mkdir -p /tmp/quality
+          set +e
+          ( cd rust && cargo test --workspace --locked --no-fail-fast ) \
+            2>&1 | tee /tmp/quality/rust-test.log
+          RC=${PIPESTATUS[0]}
+          set -e
+          echo "rust test exit=$RC"
+          exit "$RC"
+
+      - name: Gate 5b - Assert Rust test counts
+        run: python3 scripts/verify-rust-tests.py /tmp/quality/rust-test.log /tmp/quality/rust-tests.xml
+
+      - name: Gate 6 - Rust CRAP <= 6
+        working-directory: rust
+        run: |
+          set -euo pipefail
+          # 覆盖率必须来自同一批可执行文件，否则 llvm-cov 会因 hash 不匹配算出 0 行，
+          # CRAP 会全被当成「零覆盖」而虚高。cargo-llvm-cov 内部保证这一点。
+          cargo llvm-cov --locked --workspace --lcov --output-path /tmp/quality/lcov.info
+          test -s /tmp/quality/lcov.info
+          echo "lcov files: $(grep -c '^SF:' /tmp/quality/lcov.info)"
+          # --fail-above：有函数超阈值即非零退出，这就是门禁本身，不再二次判定。
+          cargo crap --workspace --lcov /tmp/quality/lcov.info \
+            --threshold 6 --all-rows --format markdown \
+            --fail-above --output /tmp/quality/crap.md 2>&1 | tee /tmp/quality/crap.log
+          cargo crap --workspace --lcov /tmp/quality/lcov.info \
+            --threshold 6 --all-rows --format json \
+            --output /tmp/quality/crap.json > /dev/null
+
+      - name: Gate 7 - clippy and rustfmt
+        run: |
+          set -euo pipefail
+          ( cd rust && cargo clippy --workspace --locked --all-targets -- -D warnings ) \
+            2>&1 | tee /tmp/quality/clippy.log
+          ( cd rust && cargo fmt --all -- --check ) 2>&1 | tee /tmp/quality/fmt.log
+
+      - name: Collect rust quality reports
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/quality/rust
+          cp /tmp/quality/*.log /tmp/quality/*.txt /tmp/quality/*.json /tmp/quality/*.md \
+            /tmp/quality/rust/ 2>/dev/null || true
+          cp /tmp/quality/lcov.info /tmp/quality/rust/ 2>/dev/null || true
+          ls -la /tmp/quality/rust | head -30
+
+      - name: Upload rust quality reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quality-gate-rust
+          path: /tmp/quality/rust/**
+          if-no-files-found: warn
+

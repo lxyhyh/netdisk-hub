@@ -13,8 +13,15 @@ INSTRUCTION 计数器，足以按 CRAP 原始定义计算：
 用法：
     python3 scripts/tool-compat/crap_from_jacoco.py <jacoco.xml> [--threshold 6]
              [--top 20] [--json out.json] [--quiet]
+             [--include com.netdiskhub.app] [--exclude com.netdiskhub.app.ProviderProbe]
 
-退出码：0 = 有数据且全部方法 <= 阈值；1 = 存在超阈值方法；2 = 输入或解析错误。
+--include / --exclude 可重复，按类名前缀匹配：include 先筛（留空表示全收），
+exclude 再剔除。质量门禁必须用它们排除两类代码——UniFFI 生成的绑定
+（com.netdiskhub.core.*）是生成代码；ProviderProbe 这类纯编译期探针在宿主机上
+没有可执行路径，覆盖率恒为 0，纳入门禁只会让门禁永远红。
+
+退出码：0 = 有数据且全部方法 <= 阈值；1 = 存在超阈值方法；2 = 输入或解析错误
+（含「筛选后一个方法都不剩」，防止 include 写错导致门禁空跑通过）。
 """
 
 import argparse
@@ -54,13 +61,22 @@ def crap(comp, cov):
     return round(comp * comp * (1.0 - cov) ** 3 + comp, 2)
 
 
-def collect(xml_path):
+def _matches(cls_name, prefixes):
+    if not prefixes:
+        return True
+    return any(cls_name == p or cls_name.startswith(p + ".") for p in prefixes)
+
+
+def collect(xml_path, includes=(), excludes=()):
     root = ET.parse(xml_path).getroot()
     rows = []
     for pkg in root.findall("package"):
         pkg_name = pkg.get("name", "")
         for cls in pkg.findall("class"):
             cls_name = cls.get("name", "")
+            dotted = cls_name.replace("/", ".")
+            if not _matches(dotted, includes) or (excludes and _matches(dotted, excludes)):
+                continue
             for method in cls.findall("method"):
                 name = method.get("name", "")
                 desc = method.get("desc", "")
@@ -72,7 +88,7 @@ def collect(xml_path):
                     cov, basis = 0.0, "none"
                 rows.append({
                     "package": pkg_name,
-                    "class": cls_name.replace("/", "."),
+                    "class": dotted,
                     "method": name,
                     "desc": desc,
                     "line": int(method.get("line", "0") or 0),
@@ -92,16 +108,21 @@ def main(argv):
     ap.add_argument("--top", type=int, default=20)
     ap.add_argument("--json")
     ap.add_argument("--quiet", action="store_true")
+    ap.add_argument("--include", action="append", default=[], metavar="PREFIX",
+                    help="只统计类名前缀命中的类，可重复")
+    ap.add_argument("--exclude", action="append", default=[], metavar="PREFIX",
+                    help="剔除类名前缀命中的类，可重复")
     args = ap.parse_args(argv)
 
     try:
-        rows = collect(args.xml)
+        rows = collect(args.xml, args.include, args.exclude)
     except (OSError, ET.ParseError) as exc:
         print("crap: cannot read %s: %s" % (args.xml, exc), file=sys.stderr)
         return 2
 
     if not rows:
-        print("crap: no methods with COMPLEXITY counter in %s" % args.xml, file=sys.stderr)
+        print("crap: no methods left after filtering in %s (include=%s exclude=%s)"
+              % (args.xml, args.include or "-", args.exclude or "-"), file=sys.stderr)
         return 2
 
     over = [r for r in rows if r["crap"] > args.threshold]
