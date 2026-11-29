@@ -41,7 +41,7 @@
 - **搜索 / 移动 / 复制 / 历史版本**：不在 T-201 范围内
 - **未改任何 Kotlin 代码、未新增第三方依赖、未改 Gradle 与 workflow**
 
-#### 测试与门禁（本机实测，非 CI 证据）
+#### 测试与门禁（本机 + CI 实测）
 
 - `cargo test --workspace --locked`：**104 passed / 0 failed / 0 ignored**（67 → 104）
 - `cargo clippy --workspace --locked --all-targets -- -D warnings`：零告警
@@ -50,7 +50,7 @@
 
 #### 说明
 
-- **本轮没有任何 CI 证据**：改动尚未提交，`docs-only` 与 Rust 改动的 CI 结果要等 push 后才产生
+- **CI 已实测**（commit `5f5d893`）：`rust` run **46220178394** success（`test result: ok. 104 passed; 0 failed; 0 ignored`）、`test` run **46220178352** success、`build` run **46220178350** success（APK 打包 + 绑定断言 + 双 ABI 原生库 + 16 KB 对齐）。`quality-gate` 不随 push 跑，本 commit 未触发
 - **服务端行为一律未验证**：所有结论都来自静态读码，没有一次真实请求；本记录不构成「坚果云可用」的证据
 - **未处理的错误码**：37 个错误码只映射了 11 个到文件语义，其余退回登录那套通用映射
 - **上传是否真无分片**：`checkBlockV1` 等五个分片接口在官方客户端里是死代码，但服务端是否接受单请求大文件上传未验证
