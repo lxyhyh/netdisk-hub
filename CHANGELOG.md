@@ -4,6 +4,54 @@
 
 ## [未发布]
 
+### MVP 正式锁定 + 百度登录路径口径校正 + ADR-006（2026-11-29）
+
+**结论：T-005R 的 Go 判定获用户批准，MVP 正式锁定坚果云（第一家）+ 百度网盘（第二家）。同时把百度「原生登录可行」这一判定按 A/B/C 三条路径分开记录——A 账号密码尚不具备完整独立实现条件、B 短信仍需攻关、C 扫码为优先实现路径。本批为纯文档，没有任何代码、依赖或网络请求。**
+
+#### 新增
+
+- `docs/ADR/ADR-006-rust-http-client.md`（124 行）：Rust 侧生产 HTTP 传输层选型的 ADR **提案，待批准**。比较 ureq 3.5.2 / reqwest 0.13.5 / hyper 手工拼装 / JNI 调 `HttpURLConnection` 四个方案，推荐 ureq 并给出全部配置取值与后果。
+
+#### 修改
+
+- `docs/SCOPE.md` v0.1 → **v0.2**（87 → 122 行）：新增 §4.1「MVP 网盘锁定」与 §4.2「百度网盘登录路径的证据口径」；写明 `docs/evidence/mvp-go-no-go.md`（T-005 的 No-Go）与 `docs/evidence/mvp-go-no-go-r.md`（T-005R 的重评）都原样保留。
+- `docs/PROVIDERS.md` v0.7 → **v0.8**（417 → 448 行）：头部状态、最后更新、MVP 决策说明三处改写；新增 **§6.12 MVP 正式锁定**（含 §6.12.1 百度 A/B/C 证据口径校正、§6.12.2 对 §2/§3 的影响说明）。**§2 能力矩阵与 §3 登录矩阵的判定档位未改**。
+- `docs/TASKS.md`（1931 → 1993 行）：索引表 T-005R 状态改「用户已批准；MVP 锁定坚果云 + 百度网盘」、新增 T-201b 行；阶段 0 清单 T-005R 行改写；阶段 2 清单新增 T-201b；**新增 T-201b 任务卡**（插在 `## 阶段 0` 之前）。
+
+#### 百度路径口径（本次校正的核心）
+
+| 路径 | 校正后 | 依据 |
+|---|---|---|
+| A 账号密码 | **尚不具备完整独立实现条件** | `i(cuid)` 进入 `di`，精确复刻未完成 |
+| B 短信 | **仍需攻关，不纳入当前可用路径** | `pass-machine.html` 人机挑战通过条件静态不可复刻 |
+| C 扫码 | **百度优先实现路径** | 不发送 `di`，不依赖 `i(cuid)` |
+
+`zid` 兜底值与 `hostDeviceId` 缺席的服务端接受度**仍待动态验证**；**Go 批准不等于百度真实登录已成功**。
+
+#### ADR-006 的技术事实（全部来自 `static.crates.io` 发布包实测，非文档推测）
+
+| 项 | 实测值 | 出处 |
+|---|---|---|
+| ureq 最新版 | 3.5.2，`edition 2024`，`rust-version = "1.85"` | `ureq-3.5.2/Cargo.toml` |
+| 默认特性 | `default = ["rustls", "gzip"]`，`rustls` 展开为 `rustls-no-provider` + `_ring` + `rustls-webpki-roots` | 同上 |
+| 流式请求体 | `SendBody::from_reader(&mut dyn Read)` / `from_owned_reader` | `src/send_body.rs:29-40` |
+| 流式响应体 | `Body::into_reader() -> BodyReader` | `src/body/mod.rs:261` |
+| 响应体上限 | `body.with_config().limit(u64)` | `src/body/mod.rs:422,509` |
+| 仅 HTTPS | `ConfigBuilder::https_only(true)` | `src/config.rs:528` |
+| 重定向 | `max_redirects(u32)`；`redirect_auth_headers` 默认 `Never` | `src/config.rs:583,346-352` |
+| 六类超时 | `timeout_global` / `per_call` / `connect` / `send_request` / `recv_response` / `recv_body` | `src/config.rs:761-924` |
+| ring | 0.17.14，`msrv 1.66.0` | crates.io index |
+| cargo-ndk 交叉编译支持 | 设置 `CC_<triple>` / `CFLAGS_<triple>` / `AR_<triple>` / `RANLIB_<triple>` | `cargo-ndk-4.1.2/src/cargo.rs:88-113` |
+
+**未验证**：ureq + ring 在 NDK 30 下两个 ABI 能否编译、新增静态库是否影响 16 KB 页对齐、编译时长增加多少。三条都写进了 ADR-006 §6，**必须 CI 实测**。
+
+#### 说明
+
+- **未新增任何依赖**：ADR 未获批前不引入 ureq 或任何 HTTP 客户端。
+- **未改任何代码**：本批只有文档。
+- **未发任何请求**：没有登录、没有验证码、没有上传下载删除。
+- **不重复已完成任务**：T-003 / T-101 / T-102 / T-103 / T-002e / T-004 / T-104 均未改动。
+
 ### T-201 坚果云原生登录与文件操作离线实现（2026-11-29）
 
 **结论：坚果云 Adapter 的登录与九项文件操作已按官方客户端协议在 Rust 落地，104 个 Rust 单测全绿、CRAP 259 个函数 0 个超阈值。全程离线——只用假 HTTP 传输回放脱敏固定响应，未联网、未使用真实账号、未记录真实凭据；Adapter 未注册进 `provider_ids()`，服务端行为一律仍是未验证。**
