@@ -11,7 +11,7 @@
 //! - 删除的 body 是 JSON **数组** [{path, version}]。
 
 use crate::error::NetdiskError;
-use crate::http::{HttpMethod, HttpRequest};
+use crate::http::{HttpMethod, HttpRequest, RequestBody};
 use crate::json::{self, Json};
 use crate::model::{Quota, RemoteFile, RemotePath};
 
@@ -149,7 +149,7 @@ pub fn post_request(url: String, headers: Vec<(String, String)>, body: String) -
         method: HttpMethod::Post,
         url,
         headers,
-        body: Some(body.into_bytes()),
+        body: Some(RequestBody::Bytes(body.into_bytes())),
     }
 }
 
@@ -421,7 +421,7 @@ pub fn upload_request(
     host: &str,
     sandbox: &Sandbox,
     path: &RemotePath,
-    payload: Vec<u8>,
+    payload: RequestBody,
     overwrite: bool,
     headers: Vec<(String, String)>,
 ) -> HttpRequest {

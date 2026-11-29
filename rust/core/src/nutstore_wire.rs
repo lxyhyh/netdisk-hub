@@ -16,7 +16,7 @@
 
 use crate::base64;
 use crate::error::NetdiskError;
-use crate::http::{HttpMethod, HttpRequest};
+use crate::http::{HttpMethod, HttpRequest, RequestBody};
 use crate::json;
 
 /// 默认服务地址。
@@ -149,7 +149,7 @@ impl LoginRequest {
                 ("User-Agent".to_string(), user_agent.to_string()),
                 ("Accept-Language".to_string(), accept_language.to_string()),
             ],
-            body: Some(self.body().into_bytes()),
+            body: Some(RequestBody::Bytes(self.body().into_bytes())),
         }
     }
 }

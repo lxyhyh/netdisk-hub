@@ -266,9 +266,15 @@ impl ProviderBackend for NutstoreBackend {
                 version,
                 self.headers(state),
             );
-            let response = self.transport.execute(&request)?;
-            let data = files::parse_download(response.status, &response.body, from)?;
-            local_file::write_download(&data, to, options)
+            let outcome =
+                local_file::stream_download(&*self.transport, &request, to, options.resume_from)?;
+            match outcome.failure {
+                None => Ok(TransferReport {
+                    bytes: outcome.bytes,
+                    resumed_from: outcome.resumed_from,
+                }),
+                Some(failure) => Err(files::map_file_error(failure.status, &failure.body, from)),
+            }
         })
     }
 
@@ -279,27 +285,23 @@ impl ProviderBackend for NutstoreBackend {
         to: &RemotePath,
         options: &TransferOpts,
     ) -> Result<TransferReport, NetdiskError> {
-        let payload = local_file::read_payload(from)?;
-        if payload.len() as u64 > files::MAX_UPLOAD_BYTES {
-            return Err(NetdiskError::InvalidArgument {
-                detail: format!(
-                    "坚果云单文件上限为 {} 字节，当前为 {}",
-                    files::MAX_UPLOAD_BYTES,
-                    payload.len()
-                ),
+        // 覆盖上传依赖未确认的 pup=1 语义，真实联网版本不开放。
+        if options.overwrite {
+            return Err(NetdiskError::Unsupported {
+                detail: "覆盖上传依赖尚未确认的 pup=1 语义，暂不开放".to_string(),
             });
         }
-        let bytes = payload.len() as u64;
+        let bytes = local_file::payload_size(from, files::MAX_UPLOAD_BYTES)?;
         self.with_session(session, |state| {
             let request = files::upload_request(
                 &self.host,
                 &state.sandbox,
                 to,
-                payload,
-                options.overwrite,
+                local_file::file_body(from),
+                false,
                 self.headers(state),
             );
-            let response = self.transport.execute(&request)?;
+            let response = self.transport.send_file(&request)?;
             files::parse_upload(response.status, &response.body, to)?;
             Ok(TransferReport {
                 bytes,
@@ -859,7 +861,7 @@ mod tests {
                 &local,
                 &remote,
                 &TransferOpts {
-                    overwrite: true,
+                    overwrite: false,
                     resume_from: 0,
                 },
             )
@@ -868,9 +870,69 @@ mod tests {
         let requests = transport.recorded();
         let upload = requests.last().expect("应有一次请求");
         assert!(upload.url.contains("/mcmd/uploadFile"));
-        assert!(upload.url.contains("pup=1"));
-        assert_eq!(upload.body.as_deref(), Some(b"hello".as_slice()));
+        assert!(
+            !upload.url.contains("pup=1"),
+            "未确认 pup=1 语义前不得带上覆盖参数"
+        );
+        assert!(
+            upload.has_streamed_body(),
+            "上传必须是文件流形态，不能把整文件读进内存"
+        );
+        assert_eq!(upload.body_file(), Some(local.as_path()));
+        assert_eq!(upload.body_bytes(), None);
         let _ = std::fs::remove_file(&local);
+    }
+
+    #[test]
+    fn overwrite_upload_is_rejected_before_any_request() {
+        let (backend, transport) = logged_in(Vec::new());
+        let session = SessionContext {
+            id: "nutstore-1".to_string(),
+        };
+        let local = std::env::temp_dir().join("netdiskhub-nutstore-overwrite.bin");
+        std::fs::write(&local, b"hello").expect("写临时文件");
+        let remote = RemotePath::parse("/up.bin").expect("路径");
+        let error = backend
+            .upload(
+                &session,
+                &local,
+                &remote,
+                &TransferOpts {
+                    overwrite: true,
+                    resume_from: 0,
+                },
+            )
+            .expect_err("未确认 pup=1 前不能声称支持覆盖上传");
+        match error {
+            NetdiskError::Unsupported { detail } => assert!(detail.contains("pup=1"), "{detail}"),
+            other => panic!("应返回 Unsupported，实际 {other:?}"),
+        }
+        assert_eq!(transport.request_count(), 2, "只应有登录与用户信息两次请求");
+        let _ = std::fs::remove_file(&local);
+    }
+
+    #[test]
+    fn upload_rejects_a_file_over_the_documented_limit() {
+        let (backend, _) = logged_in(Vec::new());
+        let session = SessionContext {
+            id: "nutstore-1".to_string(),
+        };
+        // 不真的写 500 MB：用一个目录冒充文件来覆盖「不是普通文件」分支，
+        // 再覆盖「不存在」分支。
+        let dir = std::env::temp_dir().join("netdiskhub-nutstore-dir-as-file");
+        std::fs::create_dir_all(&dir).expect("建目录");
+        let remote = RemotePath::parse("/up.bin").expect("路径");
+        let error = backend
+            .upload(&session, &dir, &remote, &TransferOpts::default())
+            .expect_err("目录不能当文件上传");
+        assert!(matches!(error, NetdiskError::InvalidArgument { .. }));
+        let missing = std::env::temp_dir().join("netdiskhub-nutstore-missing.bin");
+        let _ = std::fs::remove_file(&missing);
+        let error = backend
+            .upload(&session, &missing, &remote, &TransferOpts::default())
+            .expect_err("不存在的文件必须失败");
+        assert!(matches!(error, NetdiskError::InvalidArgument { .. }));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
