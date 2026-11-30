@@ -18,9 +18,9 @@ use rcgen::{
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 
-use super::{MAX_METADATA_BODY, TransportSettings, UreqTransport};
-use crate::error::NetdiskError;
-use crate::http::{HttpMethod, HttpRequest, HttpTransport, RequestBody};
+use netdiskhub_core::error::NetdiskError;
+use netdiskhub_core::http::{HttpMethod, HttpRequest, HttpTransport, RequestBody};
+use netdiskhub_core::ureq_transport::{MAX_METADATA_BODY, TransportSettings, UreqTransport};
 
 // ---------------------------------------------------------------- 断言助手
 

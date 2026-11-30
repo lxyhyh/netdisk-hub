@@ -24,7 +24,8 @@ use ureq::tls::{Certificate, RootCerts, TlsConfig, TlsProvider};
 
 use crate::error::NetdiskError;
 use crate::http::{
-    HttpMethod, HttpRequest, HttpResponse, HttpTransport, RequestBody, StreamResponse,
+    HttpMethod, HttpRequest, HttpResponse, HttpTransport, MAX_ERROR_BODY, RequestBody,
+    StreamResponse, truncate_error_body,
 };
 
 /// 元数据与登录类响应体的硬上限：8 MiB。
@@ -168,53 +169,20 @@ impl UreqTransport {
         Ok(HttpResponse { status, body })
     }
 }
-
-impl Default for UreqTransport {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl HttpTransport for UreqTransport {
     fn execute(&self, request: &HttpRequest) -> Result<HttpResponse, NetdiskError> {
-        if request.has_streamed_body() {
-            return Err(NetdiskError::Unsupported {
-                detail: "缓冲式传输不接受文件流请求体，请改用 send_file".to_string(),
-            });
-        }
         let parts = base_parts(request)?;
-        let response = match request.body.as_ref() {
-            None => self.agent.run(Request::from_parts(parts, ())),
-            Some(RequestBody::Bytes(bytes)) => {
-                self.agent.run(Request::from_parts(parts, bytes.clone()))
-            }
-            Some(RequestBody::File(_)) => {
-                return Err(NetdiskError::Unsupported {
-                    detail: "缓冲式传输不接受文件流请求体，请改用 send_file".to_string(),
-                });
-            }
-        };
-        let response = response.map_err(|err| map_ureq_error(&err))?;
-        self.finish_buffered(response)
+        match request.body.as_ref() {
+            None => self.send_buffered(parts, ()),
+            Some(RequestBody::Bytes(bytes)) => self.send_buffered(parts, bytes.clone()),
+            Some(RequestBody::File(_)) => Err(streamed_body_rejected()),
+        }
     }
 
     fn send_file(&self, request: &HttpRequest) -> Result<HttpResponse, NetdiskError> {
-        let path = match request.body.as_ref() {
-            Some(RequestBody::File(path)) => path,
-            _ => {
-                return Err(NetdiskError::InvalidArgument {
-                    detail: "send_file 要求请求体是本地文件".to_string(),
-                });
-            }
-        };
-        let file = File::open(path)
-            .map_err(|err| NetdiskError::invalid_argument(format!("无法读取本地文件：{err}")))?;
+        let file = open_payload_file(request)?;
         let parts = base_parts(request)?;
-        let response = self
-            .agent
-            .run(Request::from_parts(parts, file))
-            .map_err(|err| map_ureq_error(&err))?;
-        self.finish_buffered(response)
+        self.send_buffered(parts, file)
     }
 
     fn download_to(
@@ -223,49 +191,128 @@ impl HttpTransport for UreqTransport {
         sink: &mut dyn Write,
         max_bytes: u64,
     ) -> Result<StreamResponse, NetdiskError> {
-        if request.has_streamed_body() {
-            return Err(NetdiskError::Unsupported {
-                detail: "下载请求不带请求体".to_string(),
-            });
+        let response = self.download_response(request)?;
+        let status = response.status().as_u16();
+        let body = response.into_body();
+        match status_kind(status) {
+            StatusKind::Redirect => Err(redirect_not_followed()),
+            StatusKind::Error => Ok(StreamResponse::failed(status, read_error_body(body))),
+            StatusKind::Ok => copy_limited(body, sink, max_bytes).map(StreamResponse::ok),
         }
-        let parts = base_parts(request)?;
+    }
+}
+
+impl UreqTransport {
+    /// 发一个缓冲式请求并读完响应；execute 与 send_file 共用这一段。
+    fn send_buffered(
+        &self,
+        parts: ureq::http::request::Parts,
+        body: impl ureq::AsSendBody,
+    ) -> Result<HttpResponse, NetdiskError> {
         let response = self
             .agent
-            .run(Request::from_parts(parts, ()))
+            .run(Request::from_parts(parts, body))
             .map_err(|err| map_ureq_error(&err))?;
-        let status = response.status().as_u16();
-        if is_redirect(status) {
-            return Err(redirect_not_followed());
-        }
-        if status >= 400 {
-            let body = read_error_body(response.into_body());
-            return Ok(StreamResponse::failed(status, body));
-        }
-        let written = copy_limited(response.into_body(), sink, max_bytes)?;
-        Ok(StreamResponse::ok(written))
+        self.finish_buffered(response)
     }
+
+    /// 下载请求：先拒绝不合规的请求体，再拿响应头。
+    fn download_response(
+        &self,
+        request: &HttpRequest,
+    ) -> Result<ureq::http::Response<ureq::Body>, NetdiskError> {
+        reject_download_body(request)?;
+        let parts = base_parts(request)?;
+        self.agent
+            .run(Request::from_parts(parts, ()))
+            .map_err(|err| map_ureq_error(&err))
+    }
+}
+
+impl Default for UreqTransport {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// 下载请求不允许带请求体。
+fn reject_download_body(request: &HttpRequest) -> Result<(), NetdiskError> {
+    if !request.has_streamed_body() {
+        return Ok(());
+    }
+    Err(NetdiskError::Unsupported {
+        detail: "下载请求不带请求体".to_string(),
+    })
+}
+
+/// 缓冲式传输不接受文件流请求体。
+fn streamed_body_rejected() -> NetdiskError {
+    NetdiskError::Unsupported {
+        detail: "缓冲式传输不接受文件流请求体，请改用 send_file".to_string(),
+    }
+}
+
+/// 取出 send_file 的本地文件，并在这里就把打开失败翻译成本地文件错误。
+fn open_payload_file(request: &HttpRequest) -> Result<File, NetdiskError> {
+    let Some(RequestBody::File(path)) = request.body.as_ref() else {
+        return Err(NetdiskError::InvalidArgument {
+            detail: "send_file 要求请求体是本地文件".to_string(),
+        });
+    };
+    File::open(path)
+        .map_err(|err| NetdiskError::invalid_argument(format!("无法读取本地文件：{err}")))
 }
 
 /// 装配 method / uri / headers；请求体在调用方按形态另外挂上去。
 fn base_parts(request: &HttpRequest) -> Result<ureq::http::request::Parts, NetdiskError> {
-    let method = match request.method {
-        HttpMethod::Get => ureq::http::Method::GET,
-        HttpMethod::Post => ureq::http::Method::POST,
-    };
-    // 先单独解析 uri：http 的构造错误里带着原始 uri，绝不能透出去。
-    let uri: ureq::http::Uri = request
-        .url
-        .parse()
-        .map_err(|_| NetdiskError::invalid_argument("请求地址格式不正确"))?;
-    let mut builder = Request::builder().method(method).uri(uri);
-    for (name, value) in &request.headers {
-        builder = builder.header(name.as_str(), value.as_str());
-    }
-    let (parts, ()) = builder
+    let uri = parse_uri(&request.url)?;
+    let builder = Request::builder()
+        .method(method_of(request.method))
+        .uri(uri);
+    let (parts, ()) = with_headers(builder, &request.headers)
         .body(())
         .map_err(|_| NetdiskError::invalid_argument("请求头格式不正确"))?
         .into_parts();
     Ok(parts)
+}
+
+fn method_of(method: HttpMethod) -> ureq::http::Method {
+    match method {
+        HttpMethod::Get => ureq::http::Method::GET,
+        HttpMethod::Post => ureq::http::Method::POST,
+    }
+}
+
+/// 单独解析 uri：http 的构造错误里带着原始 uri，绝不能透出去。
+fn parse_uri(url: &str) -> Result<ureq::http::Uri, NetdiskError> {
+    url.parse()
+        .map_err(|_| NetdiskError::invalid_argument("请求地址格式不正确"))
+}
+
+fn with_headers(
+    mut builder: ureq::http::request::Builder,
+    headers: &[(String, String)],
+) -> ureq::http::request::Builder {
+    for (name, value) in headers {
+        builder = builder.header(name.as_str(), value.as_str());
+    }
+    builder
+}
+
+/// 状态码只分三类：3xx 拒绝、4xx/5xx 交给 Adapter、其余当成功。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StatusKind {
+    Ok,
+    Redirect,
+    Error,
+}
+
+fn status_kind(status: u16) -> StatusKind {
+    match status {
+        300..=399 => StatusKind::Redirect,
+        400..=599 => StatusKind::Error,
+        _ => StatusKind::Ok,
+    }
 }
 
 /// 3xx：本项目不跟随重定向，也不把它当成功。
@@ -291,19 +338,27 @@ fn copy_limited(
     loop {
         let read = reader.read(&mut buf).map_err(map_stream_read_error)?;
         if read == 0 {
-            break;
+            return Ok(written);
         }
-        let next = written + read as u64;
-        if next > max_bytes {
-            return Err(NetdiskError::Network {
-                detail: format!("响应体超过上限 {max_bytes} 字节"),
-            });
-        }
-        sink.write_all(&buf[..read])
-            .map_err(|err| NetdiskError::internal(format!("写本地文件失败：{err}")))?;
-        written = next;
+        written = transfer(&buf[..read], sink, written, max_bytes)?;
     }
-    Ok(written)
+}
+
+fn transfer(
+    chunk: &[u8],
+    sink: &mut dyn Write,
+    written: u64,
+    max_bytes: u64,
+) -> Result<u64, NetdiskError> {
+    let next = written + chunk.len() as u64;
+    if next > max_bytes {
+        return Err(NetdiskError::Network {
+            detail: format!("响应体超过上限 {max_bytes} 字节"),
+        });
+    }
+    sink.write_all(chunk)
+        .map_err(|err| NetdiskError::internal(format!("写本地文件失败：{err}")))?;
+    Ok(next)
 }
 
 /// 失败响应的错误体：最多保留 MAX_ERROR_BODY 字节。
@@ -311,17 +366,11 @@ fn copy_limited(
 /// 这里不走 limit：ureq 的 limit 在超限时直接报错，而我们需要的是「截断后仍然
 /// 把前 8 KiB 交给 Adapter 去映射业务错误码」。
 fn read_error_body(body: ureq::Body) -> Vec<u8> {
-    use crate::http::truncate_error_body;
-    let mut reader = body.into_reader();
-    let mut buf = vec![0u8; CHUNK];
     let mut collected: Vec<u8> = Vec::new();
-    while collected.len() < crate::http::MAX_ERROR_BODY {
-        match reader.read(&mut buf) {
-            Ok(0) => break,
-            Ok(read) => collected.extend_from_slice(&buf[..read]),
-            Err(_) => break,
-        }
-    }
+    let _ = body
+        .into_reader()
+        .take(MAX_ERROR_BODY as u64)
+        .read_to_end(&mut collected);
     truncate_error_body(collected)
 }
 
@@ -346,57 +395,375 @@ fn map_body_error(err: ureq::Error, limit: u64) -> NetdiskError {
     }
     map_ureq_error(&err)
 }
-
 /// io 层错误的分类：只按错误种类给固定文案。
 ///
-/// TLS 握手失败在 rustls 里被包成 `io::ErrorKind::InvalidData`，而 io::Error 的
+/// TLS 握手失败在 rustls 里被包成 io::ErrorKind::InvalidData，而 io::Error 的
 /// Display 会带对端给出的原始描述，所以这里一个字符都不转发。
 fn classify_io_error(err: &io::Error) -> &'static str {
-    match err.kind() {
-        io::ErrorKind::InvalidData => "TLS 握手失败或证书校验不通过",
-        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => {
-            "请求超时：网络无响应或超过配置的时限"
-        }
-        io::ErrorKind::ConnectionRefused => "无法建立连接",
-        io::ErrorKind::UnexpectedEof
-        | io::ErrorKind::ConnectionAborted
-        | io::ErrorKind::ConnectionReset => "连接在传输完成前关闭",
-        _ => "网络请求失败",
-    }
+    let kind = err.kind();
+    IO_MESSAGES
+        .iter()
+        .find(|(candidate, _)| *candidate == kind)
+        .map(|(_, message)| *message)
+        .unwrap_or(NETWORK_FAILED)
 }
+
+const IO_MESSAGES: [(io::ErrorKind, &str); 4] = [
+    (io::ErrorKind::InvalidData, TLS_FAILED),
+    (io::ErrorKind::TimedOut, TIMEOUT),
+    (io::ErrorKind::ConnectionRefused, UNREACHABLE),
+    (io::ErrorKind::UnexpectedEof, CLOSED_EARLY),
+];
+
+const TLS_FAILED: &str = "TLS 握手失败或证书校验不通过";
+const TIMEOUT: &str = "请求超时：网络无响应或超过配置的时限";
+const UNREACHABLE: &str = "无法建立连接";
+const CLOSED_EARLY: &str = "连接在传输完成前关闭";
+const NETWORK_FAILED: &str = "网络请求失败";
 
 /// ureq 错误到统一错误的映射。
 ///
 /// 只按变体给固定文案：ureq 的 Display 会把 URL、代理地址等内容带出来，
-/// 任何情况下都不能把它拼进 detail。
+/// 任何情况下都不能把它拼进 detail。变体清单来自 ureq 3.5.2 的源码。
 fn map_ureq_error(err: &ureq::Error) -> NetdiskError {
-    let detail = match err {
-        ureq::Error::Timeout(_) => "请求超时：网络无响应或超过配置的时限",
-        ureq::Error::HostNotFound => "域名解析失败",
-        ureq::Error::ConnectionFailed => "无法建立连接",
-        ureq::Error::TlsRequired => "连接未使用 TLS，已拒绝",
-        ureq::Error::Tls(_) | ureq::Error::Rustls(_) | ureq::Error::Pem(_) => {
-            "TLS 握手失败或证书校验不通过"
-        }
-        ureq::Error::RedirectFailed | ureq::Error::TooManyRedirects => {
-            "服务端返回了重定向，本项目不跟随重定向"
-        }
-        ureq::Error::RequireHttpsOnly(_) => "请求被拒绝：传输层只允许 HTTPS",
-        // rustls 把握手失败包成 io::Error(InvalidData)，ureq 再把它归进 Io 分支。
-        // 这里只按错误种类给文案，不去读原始 message（那里面可能带对端信息）。
-        ureq::Error::Io(io_err) => classify_io_error(io_err),
-        ureq::Error::BodyExceedsLimit(_) => "响应体超过上限",
-        ureq::Error::LargeResponseHeader(_, _) => "响应头超过上限",
-        ureq::Error::Decompress(_, _) => "响应体解压失败",
-        _ => "网络请求失败",
-    };
     if let ureq::Error::BadUri(_) = err {
         return NetdiskError::invalid_argument("请求地址格式不正确");
     }
+    if let ureq::Error::Io(io_err) = err {
+        return NetdiskError::Network {
+            detail: classify_io_error(io_err).to_string(),
+        };
+    }
+    let detail = classify_ureq(err).unwrap_or(NETWORK_FAILED);
     NetdiskError::Network {
         detail: detail.to_string(),
     }
 }
 
+/// 把 ureq 的错误分成四小类查问，避免一个 match 堆到十几个分支。
+fn classify_ureq(err: &ureq::Error) -> Option<&'static str> {
+    classify_connection(err)
+        .or_else(|| classify_tls(err))
+        .or_else(|| classify_redirect(err))
+        .or_else(|| classify_response(err))
+}
+
+/// 连接阶段失败：超时、DNS、连不上、对端要求 TLS。
+fn classify_connection(err: &ureq::Error) -> Option<&'static str> {
+    match err {
+        ureq::Error::Timeout(_) => Some(TIMEOUT),
+        ureq::Error::HostNotFound => Some("域名解析失败"),
+        ureq::Error::ConnectionFailed => Some(UNREACHABLE),
+        ureq::Error::TlsRequired => Some("连接未使用 TLS，已拒绝"),
+        _ => None,
+    }
+}
+
+/// TLS 与证书校验失败。
+fn classify_tls(err: &ureq::Error) -> Option<&'static str> {
+    match err {
+        ureq::Error::Tls(_) | ureq::Error::Rustls(_) | ureq::Error::Pem(_) => Some(TLS_FAILED),
+        ureq::Error::RequireHttpsOnly(_) => Some("请求被拒绝：传输层只允许 HTTPS"),
+        _ => None,
+    }
+}
+
+/// 重定向：本项目一律不跟随。
+fn classify_redirect(err: &ureq::Error) -> Option<&'static str> {
+    match err {
+        ureq::Error::RedirectFailed | ureq::Error::TooManyRedirects => Some(REDIRECTED),
+        _ => None,
+    }
+}
+
+/// 响应阶段：响应体/响应头超限、解压失败。
+fn classify_response(err: &ureq::Error) -> Option<&'static str> {
+    match err {
+        ureq::Error::BodyExceedsLimit(_) => Some("响应体超过上限"),
+        ureq::Error::LargeResponseHeader(_, _) => Some("响应头超过上限"),
+        ureq::Error::Decompress(_, _) => Some("响应体解压失败"),
+        _ => None,
+    }
+}
+
+const REDIRECTED: &str = "服务端返回了重定向，本项目不跟随重定向";
+
 #[cfg(test)]
-mod tests;
+mod tests {
+    use super::*;
+    use crate::http::HttpMethod;
+
+    fn request(method: HttpMethod, url: &str, body: Option<RequestBody>) -> HttpRequest {
+        HttpRequest {
+            method,
+            url: url.to_string(),
+            headers: Vec::new(),
+            body,
+        }
+    }
+
+    #[test]
+    fn classify_response_covers_every_response_failure() {
+        assert_eq!(
+            classify_response(&ureq::Error::BodyExceedsLimit(8)),
+            Some("响应体超过上限")
+        );
+        assert_eq!(
+            classify_response(&ureq::Error::LargeResponseHeader(1, 2)),
+            Some("响应头超过上限")
+        );
+        assert_eq!(
+            classify_response(&ureq::Error::Decompress("gzip", io::Error::other("x"))),
+            Some("响应体解压失败")
+        );
+        assert_eq!(classify_response(&ureq::Error::HostNotFound), None);
+    }
+
+    #[test]
+    fn classify_redirect_covers_both_redirect_failures() {
+        assert_eq!(
+            classify_redirect(&ureq::Error::RedirectFailed),
+            Some(REDIRECTED)
+        );
+        assert_eq!(
+            classify_redirect(&ureq::Error::TooManyRedirects),
+            Some(REDIRECTED)
+        );
+        assert_eq!(classify_redirect(&ureq::Error::HostNotFound), None);
+    }
+
+    #[test]
+    fn classify_connection_covers_every_connection_failure() {
+        assert_eq!(
+            classify_connection(&ureq::Error::Timeout(ureq::Timeout::Connect)),
+            Some(TIMEOUT)
+        );
+        assert_eq!(
+            classify_connection(&ureq::Error::HostNotFound),
+            Some("域名解析失败")
+        );
+        assert_eq!(
+            classify_connection(&ureq::Error::ConnectionFailed),
+            Some(UNREACHABLE)
+        );
+        assert_eq!(
+            classify_connection(&ureq::Error::TlsRequired),
+            Some("连接未使用 TLS，已拒绝")
+        );
+        assert_eq!(classify_connection(&ureq::Error::RedirectFailed), None);
+    }
+
+    #[test]
+    fn classify_tls_covers_tls_and_https_only() {
+        assert_eq!(classify_tls(&ureq::Error::Tls("x")), Some(TLS_FAILED));
+        assert_eq!(
+            classify_tls(&ureq::Error::RequireHttpsOnly("http://a".to_string())),
+            Some("请求被拒绝：传输层只允许 HTTPS")
+        );
+        assert_eq!(classify_tls(&ureq::Error::HostNotFound), None);
+    }
+
+    #[test]
+    fn map_ureq_error_never_echoes_the_original_error() {
+        let secret = "https://app.jianguoyun.com/secret?token=abc";
+        let bad = map_ureq_error(&ureq::Error::BadUri(secret.to_string()));
+        assert!(bad.to_string().ends_with("请求地址格式不正确"));
+        let insecure = map_ureq_error(&ureq::Error::RequireHttpsOnly(secret.to_string()));
+        assert!(!insecure.to_string().contains("jianguoyun"));
+        let timeout = map_ureq_error(&ureq::Error::Timeout(ureq::Timeout::Connect));
+        assert!(timeout.to_string().contains("超时"));
+        let io_err = map_ureq_error(&ureq::Error::Io(io::Error::from(
+            io::ErrorKind::ConnectionRefused,
+        )));
+        assert!(io_err.to_string().contains("无法建立连接"));
+        let unknown = map_ureq_error(&ureq::Error::HostNotFound);
+        assert!(unknown.to_string().contains("域名解析失败"));
+    }
+
+    #[test]
+    fn classify_io_error_maps_known_kinds_and_falls_back() {
+        assert_eq!(
+            classify_io_error(&io::Error::from(io::ErrorKind::InvalidData)),
+            TLS_FAILED
+        );
+        assert_eq!(
+            classify_io_error(&io::Error::from(io::ErrorKind::TimedOut)),
+            TIMEOUT
+        );
+        assert_eq!(
+            classify_io_error(&io::Error::from(io::ErrorKind::ConnectionRefused)),
+            UNREACHABLE
+        );
+        assert_eq!(
+            classify_io_error(&io::Error::from(io::ErrorKind::UnexpectedEof)),
+            CLOSED_EARLY
+        );
+        assert_eq!(
+            classify_io_error(&io::Error::from(io::ErrorKind::PermissionDenied)),
+            NETWORK_FAILED
+        );
+    }
+
+    #[test]
+    fn status_kind_separates_redirect_error_and_success() {
+        assert_eq!(status_kind(200), StatusKind::Ok);
+        assert_eq!(status_kind(304), StatusKind::Redirect);
+        assert_eq!(status_kind(404), StatusKind::Error);
+        assert_eq!(status_kind(599), StatusKind::Error);
+        assert!(is_redirect(301));
+        assert!(!is_redirect(200));
+        assert!(!is_redirect(400));
+    }
+
+    #[test]
+    fn method_of_maps_both_methods() {
+        assert_eq!(method_of(HttpMethod::Get), ureq::http::Method::GET);
+        assert_eq!(method_of(HttpMethod::Post), ureq::http::Method::POST);
+    }
+
+    #[test]
+    fn parse_uri_hides_the_original_error() {
+        assert!(parse_uri("https://example.test/a").is_ok());
+        let err = parse_uri("not a uri").unwrap_err();
+        assert!(err.to_string().ends_with("请求地址格式不正确"));
+        assert!(!err.to_string().contains("not a uri"));
+    }
+
+    #[test]
+    fn base_parts_carries_method_uri_and_headers() {
+        let req = HttpRequest {
+            method: HttpMethod::Post,
+            url: "https://example.test/path".to_string(),
+            headers: vec![("X-Test".to_string(), "1".to_string())],
+            body: None,
+        };
+        let parts = base_parts(&req).expect("parts");
+        assert_eq!(parts.method, ureq::http::Method::POST);
+        assert_eq!(parts.uri.path(), "/path");
+        assert_eq!(parts.headers.get("X-Test").unwrap(), "1");
+    }
+
+    #[test]
+    fn base_parts_rejects_an_invalid_url() {
+        let req = request(HttpMethod::Get, ":::", None);
+        let err = base_parts(&req).unwrap_err();
+        assert!(err.to_string().ends_with("请求地址格式不正确"));
+    }
+
+    #[test]
+    fn streamed_body_is_rejected_for_buffered_execute() {
+        let err = streamed_body_rejected();
+        assert!(err.to_string().contains("send_file"));
+    }
+
+    #[test]
+    fn reject_download_body_only_objects_to_streamed_bodies() {
+        let plain = request(HttpMethod::Get, "https://example.test/a", None);
+        assert!(reject_download_body(&plain).is_ok());
+        let bytes = request(
+            HttpMethod::Post,
+            "https://example.test/a",
+            Some(RequestBody::Bytes(vec![1, 2, 3])),
+        );
+        assert!(reject_download_body(&bytes).is_ok());
+        let streamed = request(
+            HttpMethod::Post,
+            "https://example.test/a",
+            Some(RequestBody::File(std::path::PathBuf::from("/nonexistent"))),
+        );
+        let err = reject_download_body(&streamed).unwrap_err();
+        assert!(err.to_string().contains("下载请求不带请求体"));
+    }
+
+    #[test]
+    fn open_payload_file_rejects_a_non_file_body_before_opening() {
+        let bytes = request(
+            HttpMethod::Post,
+            "https://example.test/a",
+            Some(RequestBody::Bytes(vec![1])),
+        );
+        let err = open_payload_file(&bytes).unwrap_err();
+        assert!(err.to_string().contains("本地文件"));
+    }
+
+    #[test]
+    fn open_payload_file_reports_a_missing_file_without_leaking_the_path() {
+        let missing = std::env::temp_dir().join("netdiskhub-missing-payload.bin");
+        let req = request(
+            HttpMethod::Post,
+            "https://example.test/a",
+            Some(RequestBody::File(missing)),
+        );
+        let err = open_payload_file(&req).unwrap_err();
+        assert!(err.to_string().contains("无法读取本地文件"));
+    }
+
+    #[test]
+    fn transfer_enforces_the_byte_limit_before_writing() {
+        let mut sink: Vec<u8> = Vec::new();
+        assert_eq!(transfer(b"abc", &mut sink, 0, 3).unwrap(), 3);
+        let err = transfer(b"d", &mut sink, 3, 3).unwrap_err();
+        assert!(err.to_string().contains("超过上限"));
+    }
+
+    #[test]
+    fn transfer_reports_a_sink_failure_as_internal() {
+        let mut sink = FailingSink;
+        let err = transfer(b"abc", &mut sink, 0, 16).unwrap_err();
+        assert!(err.to_string().contains("写本地文件失败"));
+    }
+
+    struct FailingSink;
+
+    impl Write for FailingSink {
+        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+            Err(io::Error::from(io::ErrorKind::PermissionDenied))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn map_stream_read_error_distinguishes_truncation() {
+        let truncated = map_stream_read_error(io::Error::from(io::ErrorKind::UnexpectedEof));
+        assert!(truncated.to_string().contains("下载中断"));
+        let other = map_stream_read_error(io::Error::from(io::ErrorKind::PermissionDenied));
+        assert!(other.to_string().contains("读取响应体失败"));
+    }
+
+    #[test]
+    fn map_body_error_keeps_the_limit_message() {
+        let err = map_body_error(ureq::Error::BodyExceedsLimit(9), 9);
+        assert!(err.to_string().contains("超过上限 9 字节"));
+        let other = map_body_error(ureq::Error::HostNotFound, 9);
+        assert!(other.to_string().contains("域名解析失败"));
+    }
+
+    #[test]
+    fn redirect_not_followed_is_a_network_error() {
+        assert!(redirect_not_followed().to_string().contains("不跟随重定向"));
+    }
+
+    #[test]
+    fn with_headers_keeps_every_header_in_order() {
+        let headers = vec![
+            ("A".to_string(), "1".to_string()),
+            ("B".to_string(), "2".to_string()),
+        ];
+        let built = with_headers(Request::builder(), &headers).body(()).unwrap();
+        assert_eq!(built.headers().get("A").unwrap(), "1");
+        assert_eq!(built.headers().get("B").unwrap(), "2");
+    }
+
+    #[test]
+    fn default_transport_matches_new() {
+        let direct = UreqTransport::new();
+        let defaulted = UreqTransport::default();
+        assert_eq!(
+            direct.settings.max_metadata_body,
+            defaulted.settings.max_metadata_body
+        );
+    }
+}

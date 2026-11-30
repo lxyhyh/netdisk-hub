@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::error::NetdiskError;
-use crate::http::{HttpRequest, HttpTransport, RequestBody};
+use crate::http::{HttpRequest, HttpTransport, RequestBody, StreamResponse};
 use crate::model::{TransferOpts, TransferReport};
 
 /// 流式下载的结果。
@@ -69,35 +69,58 @@ pub(crate) fn stream_download(
     expected_bytes: Option<u64>,
 ) -> Result<DownloadStream, NetdiskError> {
     let mut part = PartFile::create(to)?;
-    let outcome =
-        match transport.download_to(request, part.writer(), expected_bytes.unwrap_or(u64::MAX)) {
-            Ok(outcome) => outcome,
-            Err(err) => return Err(part.abandon(err)),
-        };
+    let outcome = transfer(transport, request, &mut part, expected_bytes)?;
     if !outcome.is_success() {
         part.remove();
-        return Ok(DownloadStream {
-            bytes: 0,
-            failure: Some(StreamFailure {
-                status: outcome.status,
-                body: outcome.error_text(),
-            }),
-        });
+        return Ok(failed(outcome));
     }
-    if let Some(expected) = expected_bytes
-        && outcome.bytes != expected
-    {
-        let detail = format!(
-            "下载长度与元数据不一致：期望 {expected} 字节，实际 {} 字节",
-            outcome.bytes
-        );
-        return Err(part.abandon(NetdiskError::Network { detail }));
-    }
+    verify_length(&mut part, &outcome, expected_bytes)?;
     part.commit()?;
     Ok(DownloadStream {
         bytes: outcome.bytes,
         failure: None,
     })
+}
+
+/// 真正发起下载：传输层失败时在这里清掉临时文件再上抛。
+fn transfer(
+    transport: &dyn HttpTransport,
+    request: &HttpRequest,
+    part: &mut PartFile,
+    expected_bytes: Option<u64>,
+) -> Result<StreamResponse, NetdiskError> {
+    let result = transport.download_to(request, part.writer(), expected_bytes.unwrap_or(u64::MAX));
+    result.map_err(|err| part.abandon(err))
+}
+
+/// 非成功响应：把状态码与错误体原样交给 Adapter 映射业务错误。
+fn failed(outcome: StreamResponse) -> DownloadStream {
+    DownloadStream {
+        bytes: 0,
+        failure: Some(StreamFailure {
+            status: outcome.status,
+            body: outcome.error_text(),
+        }),
+    }
+}
+
+/// 成功响应还要核对长度：元数据给了多大就必须收到多少。
+fn verify_length(
+    part: &mut PartFile,
+    outcome: &StreamResponse,
+    expected_bytes: Option<u64>,
+) -> Result<(), NetdiskError> {
+    let Some(expected) = expected_bytes else {
+        return Ok(());
+    };
+    if outcome.bytes == expected {
+        return Ok(());
+    }
+    let detail = format!(
+        "下载长度与元数据不一致：期望 {expected} 字节，实际 {} 字节",
+        outcome.bytes
+    );
+    Err(part.abandon(NetdiskError::Network { detail }))
 }
 
 /// 下载过程中的临时文件。

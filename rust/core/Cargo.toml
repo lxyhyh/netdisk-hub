@@ -7,7 +7,8 @@ publish = false
 # cargo-ndk 只复制 crate_types 含 cdylib 的产物；缺失时会显式报错而不是静默通过
 [lib]
 name = "netdiskhub_core"
-crate-type = ["cdylib"]
+# lib 供集成测试链接；cdylib 是 Android 侧唯一的产物形态（cargo-ndk 只复制 CDyLib）。
+crate-type = ["lib", "cdylib"]
 
 [dependencies]
 # 版本写死：UniFFI 的 scaffolding 与 bindgen 必须同版本，否则 contract 校验失败
