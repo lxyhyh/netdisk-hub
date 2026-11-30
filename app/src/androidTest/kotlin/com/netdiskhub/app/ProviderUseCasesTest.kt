@@ -69,7 +69,7 @@ class ProviderUseCasesTest {
         }
     }
 
-    /** 枚举 Provider 不得产生任何网络请求：传输层未接入，登录必须报 Network。 */
+    /** 枚举 Provider 不得产生任何网络请求。 */
     @Test
     fun nutstoreIsEnumerableWithoutTouchingTheNetwork() {
         val useCases = ProviderUseCases()
@@ -77,19 +77,11 @@ class ProviderUseCasesTest {
             val providers = ok(Bg.call { useCases.providers() })
             val nutstore = providers.first { it.id == "nutstore" }
             assertEquals("坚果云", nutstore.displayName)
+            assertEquals(listOf("password"), nutstore.authMethods)
 
-            val handle =
-                useCases.openSession(
-                    "nutstore",
-                    AuthInput.Password(account = "someone@example.test", password = "secret"),
-                )
-            val error = err(handle)
-            assertEquals(ErrorKind.NETWORK, error.kind)
-            assertTrue("网络错误应可重试", error.isRetryable())
-            assertFalse(
-                "错误详情不得带出账号或密码",
-                error.detail.contains("secret") || error.detail.contains("someone@example.test"),
-            )
+            // 这里刻意**不做密码登录**：传输层已是真实 ureq，connect 会真的向
+            // app.jianguoyun.com 发 HTTPS 请求，而 CI 连真实网盘是明令禁止的。
+            // 扫码被拒的用例见 nutstoreRejectsScanLoginAsUnsupported。
         } finally {
             useCases.close()
         }

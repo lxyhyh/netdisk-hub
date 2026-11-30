@@ -216,10 +216,18 @@ mod tests {
         }
     }
 
+    /// 每个用例独占一个目录：cargo test 默认多线程并发，共用 temp_dir
+    /// 统计 .part 数量会读到别的用例正在写的临时文件（CI 上已经真的踩到过）。
     fn target(name: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(name);
-        let _ = std::fs::remove_file(&path);
-        path
+        let dir = std::env::temp_dir().join(format!("ndh-case-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("应能建临时目录");
+        dir.join(name)
+    }
+
+    /// 用例目录，用来断言没有残留的 .part。
+    fn case_dir(path: &Path) -> PathBuf {
+        path.parent().expect("目标文件必须有父目录").to_path_buf()
     }
 
     /// 临时文件（含残留的 .part）数量，用来断言失败后没有留下垃圾。
@@ -242,11 +250,7 @@ mod tests {
         assert!(outcome.failure.is_none());
         assert_eq!(outcome.bytes, 5);
         assert_eq!(std::fs::read(&out).unwrap(), b"hello");
-        assert_eq!(
-            part_count(&std::env::temp_dir()),
-            0,
-            "成功后不得留下临时文件"
-        );
+        assert_eq!(part_count(&case_dir(&out)), 0, "成功后不得留下临时文件");
         let _ = std::fs::remove_file(&out);
     }
 

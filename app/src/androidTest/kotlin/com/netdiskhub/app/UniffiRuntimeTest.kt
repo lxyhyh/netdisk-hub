@@ -224,19 +224,13 @@ class UniffiRuntimeTest {
             assertEquals(listOf("password"), info.authMethods)
             assertTrue(info.supportsCursor)
 
-            // 传输层未接入：登录必须报 Network，不能伪造成成功，也不能把账号密码带进错误里。
-            try {
-                Bg.call {
-                    client.connect(AuthInput.Password(account = "someone@example.test", password = "secret"))
-                }
-                fail("传输层未接入时登录竟然成功")
-            } catch (expected: NetdiskException.Network) {
-                assertTrue(expected.detail.contains("传输层"))
-                assertFalse("错误文案带出了账号", expected.detail.contains("someone@example.test"))
-                assertFalse("错误文案带出了密码", expected.detail.contains("secret"))
-            }
+            // 注意：这里**不能**调用 password 登录。传输层已经是真实的 ureq，
+            // 一旦 connect，测试就会真的向 app.jianguoyun.com 发 HTTPS 请求——
+            // CI 连真实网盘是任务书明令禁止的边界（曾经真的踩到过）。
+            // 只验证「不触网的部分」：枚举、构造、info，以及任何请求之前就会
+            // 被拒绝的路径。
 
-            // 坚果云只有账号密码路径。
+            // 坚果云只有账号密码路径：扫码在发出任何请求之前就该被拒。
             try {
                 Bg.call { client.connect(AuthInput.ScanCode(ticket = "any-ticket")) }
                 fail("坚果云不支持扫码，却登录成功了")
