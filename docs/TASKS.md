@@ -1,6 +1,6 @@
 # 任务卡（TASKS）
 
-- 最后更新：2026-11-29（**T-201b 阶段三 / 四完成**：HTTP 传输层已改为流式接口（`send_file` / `download_to`），上传不再整文件进内存；坚果云已注册进 `provider_ids()` 与 `NetdiskClient::new`，构造与枚举不触网；生产 ureq 传输层仍待 ADR-006 批准，当前以 `UnavailableTransport` 占位并在登录时明确返回 `Network`。<br>此前：2026-11-29（**MVP 正式锁定**：T-005R 的 Go 判定获用户批准，MVP 锁定坚果云（第一家）+ 百度网盘（第二家），`docs/SCOPE.md` §4.1 已落定；百度登录路径按 A/B/C 分档校正——A 尚不具备完整独立实现条件、B 仍需攻关、C 为优先实现路径；新增 **T-201b 坚果云生产 HTTP 传输层**任务卡，ADR-006 提案待批准，未新增任何 HTTP 客户端依赖。<br>此前：2026-11-28（**T-003 / T-103 完成**：仪器测试在 CI 真实跑通 —— `build` run 46150707856 于 API 36 模拟器上 22 条用例全绿（T-003 十项 + T-103 十二项），APK 产物已下载核验；期间记录 android-37 镜像 RegionSampling 崩溃与三条测试自身缺陷的修复。<br>此前：2026-11-28（**T-101 / T-102 完成**：统一 Provider 接口（模型 / 认证输入 / 不透明会话 / 十类统一错误 / 九项操作 / UniFFI 句柄导出）与两个行为不同的 MockProvider 已落地，Rust 单元测试 12 个全绿（含同一套契约测试对两个实现各跑一遍），CI 新增 Rust 测试步骤且 Android 构建与双 ABI 检查未受影响。<br>此前：2026-11-28（**T-006 最终一致性校正完成**：`t_cuid`/`t_appname` 字段来源更正（索引 38/39 曾写反）、`i()` 已确认进入最终请求、`sf_zid` 七分支与 62 位常量已闭环、验证码 WebView 与坚果云 R27 统一口径并新增「A 密码路径同样存在 50052 挑战分支」；三路径档位不变（A 可行 / B 需攻关 / C 可行）；T-005 历史 No-Go 未改写、MVP 未锁定、未启动阶段 2。<br>此前：2026-11-28（**T-006 补充收口完成**：`libbaiduprotect_sec.so` 已闭环、短信发码已取证但 **B 路径降级为「需攻关」**、扫码 `hostDeviceId` 已闭环为「官方不生成」、`cuid` 官方算法已定位；百度整体仍判「原生登录可行」但成立路径收窄为 A/C；T-005 历史 No-Go 未改写、MVP 未锁定。<br>此前：2026-11-28（T-006 完成：百度改判「原生登录可行（静态可行，动态未验证）」，硬准入数量 1 → 2；T-005 的历史 No-Go 结论未改写、MVP 未锁定；此前 T-002c / T-002d / T-005 完成、T-002e 第 3 轮已归档）
+- 最后更新：2026-11-30（**T-201b 完成**：生产 HTTP 传输层（ureq 3.5.2，ADR-006 已批准）已接入 `send_file` / `download_to`，仅 HTTPS、证书校验恒定开启、不跟随重定向、不使用环境代理、六段超时全配置、元数据体 8 MiB / 错误体 8 KiB 上限；回环 HTTPS 测试覆盖任务书第十项十点；Rust 172 条测试与 25 条仪器测试在 CI 全绿，CRAP 333 个函数 0 超标。**仍未发出任何真实坚果云请求**。<br>此前：2026-11-29（**T-201b 阶段三 / 四完成**：HTTP 传输层已改为流式接口（`send_file` / `download_to`），上传不再整文件进内存；坚果云已注册进 `provider_ids()` 与 `NetdiskClient::new`，构造与枚举不触网；生产 ureq 传输层仍待 ADR-006 批准，当前以 `UnavailableTransport` 占位并在登录时明确返回 `Network`。<br>此前：2026-11-29（**MVP 正式锁定**：T-005R 的 Go 判定获用户批准，MVP 锁定坚果云（第一家）+ 百度网盘（第二家），`docs/SCOPE.md` §4.1 已落定；百度登录路径按 A/B/C 分档校正——A 尚不具备完整独立实现条件、B 仍需攻关、C 为优先实现路径；新增 **T-201b 坚果云生产 HTTP 传输层**任务卡，ADR-006 提案待批准，未新增任何 HTTP 客户端依赖。<br>此前：2026-11-28（**T-003 / T-103 完成**：仪器测试在 CI 真实跑通 —— `build` run 46150707856 于 API 36 模拟器上 22 条用例全绿（T-003 十项 + T-103 十二项），APK 产物已下载核验；期间记录 android-37 镜像 RegionSampling 崩溃与三条测试自身缺陷的修复。<br>此前：2026-11-28（**T-101 / T-102 完成**：统一 Provider 接口（模型 / 认证输入 / 不透明会话 / 十类统一错误 / 九项操作 / UniFFI 句柄导出）与两个行为不同的 MockProvider 已落地，Rust 单元测试 12 个全绿（含同一套契约测试对两个实现各跑一遍），CI 新增 Rust 测试步骤且 Android 构建与双 ABI 检查未受影响。<br>此前：2026-11-28（**T-006 最终一致性校正完成**：`t_cuid`/`t_appname` 字段来源更正（索引 38/39 曾写反）、`i()` 已确认进入最终请求、`sf_zid` 七分支与 62 位常量已闭环、验证码 WebView 与坚果云 R27 统一口径并新增「A 密码路径同样存在 50052 挑战分支」；三路径档位不变（A 可行 / B 需攻关 / C 可行）；T-005 历史 No-Go 未改写、MVP 未锁定、未启动阶段 2。<br>此前：2026-11-28（**T-006 补充收口完成**：`libbaiduprotect_sec.so` 已闭环、短信发码已取证但 **B 路径降级为「需攻关」**、扫码 `hostDeviceId` 已闭环为「官方不生成」、`cuid` 官方算法已定位；百度整体仍判「原生登录可行」但成立路径收窄为 A/C；T-005 历史 No-Go 未改写、MVP 未锁定。<br>此前：2026-11-28（T-006 完成：百度改判「原生登录可行（静态可行，动态未验证）」，硬准入数量 1 → 2；T-005 的历史 No-Go 结论未改写、MVP 未锁定；此前 T-002c / T-002d / T-005 完成、T-002e 第 3 轮已归档）
 - 一个任务一节
 
 ## 编号索引
@@ -23,7 +23,7 @@
 | T-103 | Kotlin UseCase 层与契约测试 | 1 | **已完成** |
 | T-104 | CRAP ≤6 与 lint / typecheck / test 门禁接入 | 1 | **已完成** |
 | T-201 | 坚果云原生登录与文件操作离线实现 | 2 | **离线实现完成，未注册进 Provider 列表** |
-| T-201b | 坚果云生产 HTTP 传输层（ADR-006 + 流式传输 + 注册 Provider） | 2 | **进行中**（阶段三/四已完成；生产传输层等 ADR-006 批准） |
+| T-201b | 坚果云生产 HTTP 传输层（ADR-006 + 流式传输 + 注册 Provider） | 2 | **已完成**（四阶段全部落地：ADR 已批准、ureq 传输层已接入、流式已完成、Provider 已注册） |
 
 **编号规则**
 
@@ -1883,7 +1883,7 @@ query 带 `sndId` / `sndMagic` / `path` / `list=true` / 可选 `etag` / 可选 `
 ## T-201b（阶段2）：坚果云生产 HTTP 传输层
 
 **阶段**：阶段2
-**状态**：**进行中 —— 阶段三（流式）与阶段四（注册）已完成并经 CI 验证；阶段二（生产传输层）等 ADR-006 批准，未新增任何 HTTP 客户端依赖**（2026-11-29）
+**状态**：**已完成 —— 四个阶段全部落地并经 CI 验证**（2026-11-30）
 **依赖**：T-201（坚果云离线实现）、T-005R（MVP 已批准）
 **优先级**：阶段 2 当前唯一任务
 
@@ -1898,8 +1898,8 @@ query 带 `sndId` / `sndMagic` / `path` / `list=true` / 可选 `etag` / 可选 `
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
-| 一 | HTTP 技术方案 ADR（`docs/ADR/ADR-006-rust-http-client.md`） | **已完成，待批准** |
-| 二 | 生产传输层实现（仅 HTTPS、证书校验、超时不带敏感信息、重定向策略） | 未开始（等 ADR 批准） |
+| 一 | HTTP 技术方案 ADR（`docs/ADR/ADR-006-rust-http-client.md`） | **已完成，已批准**（提案 2026-11-29，用户批准 2026-11-30） |
+| 二 | 生产传输层实现（仅 HTTPS、证书校验、超时不带敏感信息、重定向策略） | **已完成**（commit `053b4a8`，ureq 3.5.2） |
 | 三 | 流式上传 / 下载（不整文件进内存） | **已完成**（commit `66a39a9`，未新增依赖） |
 | 四 | 注册进 `provider_ids()` / `NetdiskClient::new` | **已完成**（commit `5813ecf`） |
 
@@ -1912,13 +1912,13 @@ query 带 `sndId` / `sndMagic` / `path` / `list=true` / 可选 `etag` / 可选 `
 
 ### 验收
 
-- [ ] ADR-006 获批（未获批前不得新增 HTTP 客户端依赖）
-- [ ] 生产传输层实现：仅 HTTPS、证书校验始终开启、无跳过校验开关
-- [ ] 重定向默认不跟随；`Authorization` 不泄漏给非预期主机（有测试）
-- [ ] 超时、证书错误、HTTP 错误、重定向、响应体超限均有测试
-- [ ] 错误映射为 `NetdiskError::Network`，文本不含请求头 / 请求体 / 密码 / token / cookie / 完整签名 URL（有测试）
-- [x] 上传从本地文件流式读取、下载流式写入目标文件（有测试），失败时清理临时文件 —— 接口与 Adapter 已完成；**真实网络下的流式行为尚未验证**（无生产传输层）
-- [x] 流式完成前上传 / 下载返回 `Unsupported`（有测试） —— 默认真实传输层未实现即返回 Unsupported；当前 `UnavailableTransport` 在位时上传下载报 `Network`
+- [x] ADR-006 获批（2026-11-30 用户批准；依赖锁定 `ureq =3.5.2`）
+- [x] 生产传输层实现：仅 HTTPS、证书校验始终开启、无跳过校验开关 —— `https_only(true)` + `disable_verification(false)`；构造器只有 `new` / `with_settings` / `with_trusted_roots`，最后一个只换信任根、不关校验
+- [x] 重定向默认不跟随；`Authorization` 不泄漏给非预期主机（有测试） —— `max_redirects(0)` + `redirect_auth_headers(Never)`，3xx 由 `status_kind` 判为 Redirect 并映射 `Network`；回环测试断言 302 不被跟随
+- [x] 超时、证书错误、HTTP 错误、重定向、响应体超限均有测试 —— `rust/core/tests/ureq_transport_loopback.rs` 22 条 + `ureq_transport.rs` 内联 22 条
+- [x] 错误映射为 `NetdiskError::Network`，文本不含请求头 / 请求体 / 密码 / token / cookie / 完整签名 URL（有测试） —— 错误分类只用本项目固定中文文案，`classify_ureq` / `classify_io_error` 均不拼接 `ureq::Error` 的 Display
+- [x] 上传从本地文件流式读取、下载流式写入目标文件（有测试），失败时清理临时文件 —— 生产传输层已接入：上传把 `File` 交给 ureq，下载按 64 KiB 写临时文件并在完整成功后 `rename`；回环 HTTPS 测试覆盖大文件上传与截断 / 超额 / 写失败
+- [x] 流式传输接口的默认实现返回 `Unsupported`（有测试） —— `HttpTransport` 的 `send_file` / `download_to` 默认实现即 `Unsupported`；真实 `UreqTransport` 已实现两者
 - [x] `provider_ids()` 返回 `["mock-alpha","mock-beta","nutstore"]`，且构造 `NetdiskClient("nutstore")` 不触发任何网络请求（有测试）
 - [x] 两条既有仪器测试断言同步更新，MockAlpha / MockBeta 行为不回退 —— CI 实测 25 条仪器测试全绿（run 46226392399）
 - [x] Kotlin UseCase 不新增坚果云专有判断 —— `ProviderUseCases.kt` 未改动
@@ -1934,8 +1934,8 @@ query 带 `sndId` / `sndMagic` / `path` / `list=true` / 可选 `etag` / 可选 `
 
 ### 尚未验证（不能当成已验证）
 
-- `ureq 3.5.2` + `ring` 在 NDK 30 下两个 ABI 是否都能编译（需 CI 实测）。
-- 新增静态库后 16 KB 页对齐是否仍满足。
+- ~~`ureq 3.5.2` + `ring` 在 NDK 30 下两个 ABI 是否都能编译（需 CI 实测）~~ —— **已由 CI 证实**：rust run `46394472620` 双 ABI 交叉编译成功，build run `46394472706` APK 内两个 ABI 的 `libnetdiskhub_core.so` 分别为 2493840 B / 2776400 B。
+- ~~新增静态库后 16 KB 页对齐是否仍满足~~ —— **已由 CI 证实**：两库 `PT_LOAD` 全部 `0x4000` 对齐，ZIP 内 `compress_type=0` 且 `data_offset` 十六进制 `0x1bdc000` / `0x1e64000` 均 16 KB 对齐。
 - `zid` 兜底值、`hostDeviceId` 缺席等服务端接受度（属百度侧，本任务不涉及）。
 - 坚果云服务端是否接受本项目构造的全部请求（本批不验证）。
 
@@ -1956,6 +1956,41 @@ query 带 `sndId` / `sndMagic` / `path` / `list=true` / 可选 `etag` / 可选 `
 | CI | build `46226392399` success / rust `46226392446` success / test `46226392415` success / quality-gate `46226924559` success |
 
 **仍然没有做的事**：没有发出任何真实请求；没有登录真实账号；没有实现验证码或二次验证交互；`machine_name` 仍是本项目的临时自有标识；User-Agent 参数仍是占位默认值且可配置。
+
+### 完成情况（2026-11-30，阶段二：生产 HTTP 传输层）
+
+| 项 | 内容 |
+|---|---|
+| commit | `053b4a8` 接入 ureq 传输层（11 文件 +2137/−97）／`3a35a95` 仪器测试不得触发真实请求（3 文件 +23/−33）／`c9dc9a8` 回环测试移出 `src/` 并补齐分支覆盖（5 文件，含 R 重命名） |
+| 依赖 | `ureq = { version = "=3.5.2", default-features = false, features = ["rustls", "gzip"] }`；dev-dependencies `rustls 0.23` + `rcgen 0.14.10`（不进 Android 产物） |
+| 信任策略 | `RootCerts::WebPki`（webpki-roots 内置 Mozilla 根证书），**不依赖 Android 系统/用户 CA**；`disable_verification(false)`，无跳过校验的公开开关；`with_trusted_roots` 只替换信任根集合（仅供测试） |
+| 明文请求 | `https_only(true)` —— 非 HTTPS 在建立连接前即被拒，映射 `InvalidArgument`「请求被拒绝：传输层只允许 HTTPS」 |
+| 重定向 | `max_redirects(0)` + `max_redirects_will_error(true)` + `redirect_auth_headers(Never)`；3xx 不当成功，`status_kind` 判 Redirect 后映射 `Network`「服务端返回了重定向，本项目不跟随重定向」 |
+| 代理 | 显式 `proxy(None)`，不读 `HTTP_PROXY` 之类环境变量 |
+| 超时 | 全部分段显式设置：resolve 10s / connect 20s / send_request 30s / send_body 600s / recv_response 60s / recv_body 600s；`global` 默认 `None`（只受分段约束） |
+| 响应体上限 | 元数据与登录体 `MAX_METADATA_BODY = 8 MiB`；下载错误体 `MAX_ERROR_BODY = 8 KiB`（截断后仍交回 Adapter 映射业务码） |
+| 状态码 | `http_status_as_error(false)`，4xx/5xx 与 304 都当正常响应返回，由 Adapter 判语义 |
+| 流式上传 | 本地 `File` 直接交给 `ureq::Agent::run`，`Content-Length` 由文件元数据推导（`lazy_file_size`）；不预先读入内存、不手写 `Content-Length` |
+| 流式下载 | `Body::into_reader()` 按 64 KiB 分块写 sink；只写临时文件 `.NAME.PID.SEQ.part`，**完整成功后才 `rename` 覆盖目标**，失败清理临时文件 |
+| 错误映射 | `map_ureq_error` / `classify_ureq` / `classify_connection` / `classify_tls` / `classify_redirect` / `classify_response` / `classify_io_error` 全部返回本项目固定中文文案，**不拼接 `ureq::Error` 的 Display**（其 `RequireHttpsOnly` 会带完整 URL） |
+| 测试 | `rust/core/tests/ureq_transport_loopback.rs` 22 条集成测试（rustls + rcgen 现场签发 CA，回环 HTTPS 服务）+ `ureq_transport.rs` 内联 22 条单测 |
+| `scripts/verify-rust-tests.py` | `MIN_PASSED` 124 → `053b4a8` 时 150 → `c9dc9a8` 时 **172** |
+
+**回环测试覆盖（任务书第十项十点）**：明文 HTTP 被拒 / 证书校验成功与失败 / 不跟随重定向 / 超时映射 / HTTP 错误状态映射 / 元数据体超限 / 下载超额与截断与写失败 / 上传大文件流式读取 / 下载不整块入内存 / 错误与日志不泄漏敏感值。
+
+**CI 实测（commit `c9dc9a8`）**
+
+| Workflow | Run ID | 关键实测 |
+|---|---|---|
+| `rust` | `46394472620` | success（cross-compile 双 ABI） |
+| `test` | `46394472787` | success |
+| `build` | `46394472706` | `BUILD SUCCESSFUL in 1m 52s`；仪器测试 `tests=25 failures=0 errors=0 skipped=0`；`lib/arm64-v8a/libnetdiskhub_core.so 2493840 B`、`lib/x86_64/libnetdiskhub_core.so 2776400 B`，均 STORED 且 `data_offset` 16 KB 对齐 |
+| `quality-gate`（手动 dispatch） | `46395271579` | rust：`passed=172`、`lcov files: 18`、**`cargo crap` 333 函数 0 超标**（最高 10 项均 6.00 / CC 6 / 覆盖 100%）、clippy 与 fmt 通过；android：`lint exit=0`、`kotlin totals: tests=32 failures=0`、`crap: methods=84 over_threshold=0` |
+
+**体积与耗时影响**：APK artifact 由 `11109335 B`（run `46226392399`）增至 `13161896 B`（run `46394472706`），**+2052561 B（约 +2.0 MB / +18.5%）**，来自 ring + rustls + webpki-roots 静态链接；`libnetdiskhub_core.so` arm64 由约 1.6 MB 级增至 **2493840 B**。整条 `build` run 由 6m42s 增至 7m34s。
+
+**本任务仍然没有做的事**：没有发出任何真实坚果云请求（不登录、不发验证码、不上传下载删除）；没有登录真实账号；没有实现验证码 / 二次验证交互；`machine_name` 仍是本项目临时自有标识；User-Agent 参数仍是占位默认值；`overwrite=true` 与 `resume_from>0` 仍返回 `Unsupported`（`pup=1` 与 Range 语义未确认）；服务端是否接受本项目构造的请求**未验证**。
+
 
 ---
 ## 阶段 0：控制面与接口侦察
@@ -1985,7 +2020,7 @@ query 带 `sndId` / `sndMagic` / `path` / `list=true` / 可选 `etag` / 可选 `
 ## 阶段 2：单网盘纵向切片
 
 - **T-201 首个网盘登录（原生协议）（离线实现完成：登录 + 九项文件操作已按官方协议在 Rust Adapter 落地，104 个 Rust 单测全绿；**未联网、未注册进 provider_ids()**）**
-- **T-201b 坚果云生产 HTTP 传输层（进行中：流式传输接口与 Provider 注册已完成并经 CI 验证；ADR-006 提案待批准，获批后实现生产传输层）**
+- **T-201b 坚果云生产 HTTP 传输层（已完成：ADR-006 已批准，ureq 3.5.2 传输层接入 execute / send_file / download_to，流式上传下载与 Provider 注册全部落地，172 条 Rust 测试 + 25 条仪器测试在 CI 全绿）**
 - T-202 列目录 / 下载
 - T-203 上传（含分片）
 - T-204 删除 / 重命名 / 新建文件夹

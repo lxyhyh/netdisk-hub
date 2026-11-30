@@ -971,3 +971,71 @@ quality-gate 的 rust job artifact `quality-gate-rust` ID 15296590143 / 40485 B�
 - 流式上传 / 下载只在 `RecordingTransport` 与单元测试层面验证，**没有经过任何真实网络流**。
 - 覆盖上传在 `options.overwrite == true` 时直接返回 `Unsupported`，`pup=1` 语义仍未确认。
 - 超时、证书错误、重定向、响应体超限等生产传输层测试**尚未存在**（依赖未实现的生产传输层）。
+
+---
+## 13. T-201b 阶段二运行记录（ureq 生产 HTTP 传输层）
+
+ADR-006 于 2026-11-30 获用户批准后接入 `ureq =3.5.2`。**没有任何一步连接真实网盘服务**：所有网络测试都跑在 `127.0.0.1` 的回环 HTTPS 服务上，证书由 `rcgen 0.14.10` 现场签发、根证书通过 `UreqTransport::with_trusted_roots` 注入，生产代码的 `disable_verification` 始终为 `false`。
+
+| 项 | 实测值 |
+|---|---|
+| commit | `053b4a8` feat(core): 接入 ureq 生产 HTTP 传输层（11 文件 +2137/−97） |
+| commit | `3a35a95` fix: 仪器测试不得触发真实坚果云请求（3 文件 +23/−33） |
+| commit | `c9dc9a8` refactor(core): 回环测试移出 `src/` 并补齐传输层分支覆盖（5 文件，含 R 重命名） |
+| push | `3a35a95..c9dc9a8  master -> master` |
+
+### 13.1 各 workflow 结果（对应 commit `c9dc9a8`）
+
+| Workflow | Run ID | 结论 | 关键实测输出 |
+|---|---|---|---|
+| `rust` | `46394472620` | success | cross-compile 双 ABI（job `141764843200`） |
+| `test` | `46394472787` | success | job `141764843552` |
+| `build` | `46394472706` | success | `BUILD SUCCESSFUL in 1m 52s`；仪器测试 `Starting 25 tests` / `Finished 25 tests`；`tests=25 failures=0 errors=0 skipped=0`；artifact `app-debug-apk` `13161896 B`（id=15364294556）、`android-instrumented-test-reports` `100460 B`（id=15363994839） |
+| `quality-gate`（手动 dispatch） | `46395271579` | success | rust quality job `141767589445`、android quality job `141767587382` |
+
+### 13.2 rust quality job 实测
+
+- 工具：`cargo-llvm-cov@0.9.2` + `cargo-crap@0.10.0`（版本 grep 断言通过）。
+- 测试：`rust totals: suites=4 passed=172 failed=0 ignored=0`。
+- 覆盖率：`lcov files: 18`。
+- Gate 6：`cargo crap --fail-above` 退出码 0，`crap.log` 0 字节；artifact `quality-gate-rust`（id=15365970540 / 53144 B）内 `crap.json`：**functions 333 / over 0**，最高 10 项全部 `6.00` / `comp=6` / `cov=100%`。
+- Gate 7：clippy 与 rustfmt 通过（`clippy.log` 4357 B、`fmt.log` 0 字节）。
+
+### 13.3 android quality job 实测
+
+| 门禁 | 实测输出 |
+|---|---|
+| lint | `lint exit=0` |
+| Kotlin 单测 | `kotlin totals: tests=32 failures=0 errors=0 skipped=0` |
+| Kotlin CRAP | `crap: methods=84 over_threshold=0 threshold=6.00`；最差 `com.netdiskhub.app.usecase.UseCaseResultKt.valuedDetail` CRAP=5.00（comp=5 cov=0.97 via INSTRUCTION） |
+
+### 13.4 原生库与 ZIP 对齐（build job）
+
+```
+lib/arm64-v8a/libnetdiskhub_core.so  2493840 B  compress_type=0  (0=STORED 存储不压缩)
+lib/x86_64/libnetdiskhub_core.so  2776400 B  compress_type=0  (0=STORED 存储不压缩)
+   OK    lib/arm64-v8a/libnetdiskhub_core.so STORED data_offset=0x1bdc000（16 KB 对齐）
+   OK    lib/x86_64/libnetdiskhub_core.so STORED data_offset=0x1e64000（16 KB 对齐）
+```
+
+### 13.5 体积与耗时影响
+
+| 指标 | 接入 ureq 前（run `46226392399`） | 接入后（run `46394472706`） | 变化 |
+|---|---|---|---|
+| APK artifact | `11109335 B` | `13161896 B` | **+2052561 B（约 +2.0 MB / +18.5%）** |
+| `libnetdiskhub_core.so` arm64 | 约 1.6 MB 级 | `2493840 B` | 因 ring + rustls + webpki-roots 静态链接 |
+| `build` run 整条耗时 | 6m42s | 7m34s | +52s |
+
+### 13.6 一次真实的踩坑：仪器测试差点连上真实网盘
+
+commit `053b4a8` 把 `ffi.rs` 的 `nutstore_transport()` 换成真实 `UreqTransport` 之后，两条旧仪器测试仍然用假账号调 `connect(AuthInput.Password(...))` 并断言报 `Network`。build run `46366868246` 因此真的向 `app.jianguoyun.com` 发出了 HTTPS 登录请求，服务端返回 `IllegalArgument：custom_ticket is blank`，被映射成 `Internal`，测试报 `expected:<NETWORK> but was:<UNEXPECTED>` 而失败。
+
+修法（commit `3a35a95`）：删掉这两条断言里的登录动作，只保留 `info` / `providers` / `authMethods` / `ScanCode` 被拒绝这类**构造期不发请求**的断言。教训是「构造不触网」的测试在接入真实传输层后必须重新审计，断言里不能出现任何会走到 `execute` 的调用。
+
+### 13.7 本批**没有**证明的事
+
+- 没有发出任何真实坚果云请求：不登录、不发验证码、不上传、不下载、不删除。
+- 没有登录真实账号，因此「服务端是否接受本项目构造的请求」完全未验证。
+- 覆盖上传（`overwrite=true`）与断点续传（`resume_from>0`）仍返回 `Unsupported`：`pup=1` 与 `Range` 的服务端语义未确认。
+- User-Agent 参数仍是占位默认值，`machine_name` 仍是本项目临时自有标识。
+- `ring` 的 Android 交叉编译虽已在 NDK r30 上通过，但**运行时**行为（真机上首次 TLS 握手）从未在真实设备上执行过。

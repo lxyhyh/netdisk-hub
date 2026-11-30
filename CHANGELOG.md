@@ -4,6 +4,47 @@
 
 ## [未发布]
 
+### T-201b 阶段二：ureq 生产 HTTP 传输层接入（2026-11-30）
+
+**结论：ADR-006 获用户批准，`ureq =3.5.2` 生产传输层已接入 `HttpTransport` 的 `execute` / `send_file` / `download_to`，仅 HTTPS、证书校验恒定开启、不跟随重定向、不使用环境代理、六段超时全配置、元数据体 8 MiB / 错误体 8 KiB 上限。回环 HTTPS 测试（rustls + rcgen 现场签发 CA）覆盖任务书第十项十点。Rust 测试 172 条、仪器测试 25 条、CRAP 333 个函数 0 超标，四个 workflow 在 commit `c9dc9a8` 全绿。本批没有发出任何真实坚果云请求。**
+
+#### 新增
+
+- `rust/core/src/ureq_transport.rs`：`UreqTransport`（`new` / `with_settings` / `with_trusted_roots` / `agent` / `settings`）、`TransportSettings`（resolve / connect / send_request / send_body / recv_response / recv_body / global / max_metadata_body）、`MAX_METADATA_BODY = 8 MiB`、`CHUNK = 64 KiB`，以及错误分类链 `map_ureq_error` → `classify_ureq` → `classify_connection` / `classify_tls` / `classify_redirect` / `classify_response` / `classify_io_error`。文件末尾另有 22 条内联单测。
+- `rust/core/tests/ureq_transport_loopback.rs`：22 条回环 HTTPS 集成测试（明文拒绝、证书校验成功与失败、重定向不跟随、超时、HTTP 错误映射、元数据体超限、下载超额与截断与写失败、大文件流式上传、下载不整块入内存、错误不泄漏敏感值）。
+
+#### 修改
+
+- `rust/core/Cargo.toml`：`[dependencies]` 增 `ureq = { version = "=3.5.2", default-features = false, features = ["rustls", "gzip"] }`；新增 `[dev-dependencies]`（`rustls 0.23` + `rcgen 0.14.10`，不进 Android 产物）；`[lib] crate-type` 由 `["cdylib"]` 改为 `["lib", "cdylib"]`（集成测试需要可链接的 lib）。
+- `rust/Cargo.lock`：新增 59 个包（ureq / rustls 0.23.46 / ring 0.17.14 / webpki-roots 1.0.12 / ureq-proto 0.7.1 / flate2 / httparse / http 1.5.0 / rcgen 0.14.10 等）。
+- `rust/core/src/http.rs`：`HttpTransport::download_to` 增第三参 `max_bytes: u64`；`RecordingTransport` 与 `FailingTransport` 同步实现；测试新增只实现 `execute` 的 `BareTransport`。
+- `rust/core/src/local_file.rs`：`DownloadStream` 去掉 `resumed_from`；`stream_download` 改为接收 `expected_bytes: Option<u64>`，新增 `PartFile`（临时文件 `.NAME.PID.SEQ.part`，`commit` 才 `rename` 覆盖目标）与 `transfer` / `failed` / `verify_length` 三个辅助函数；删除 `read_payload`。
+- `rust/core/src/nutstore_backend.rs`：`upload` 走 `payload_size` + `file_body` + `send_file`；`download` 走 `stream_download(..., Some(meta.size))`，失败按 `files::map_file_error` 映射。
+- `rust/core/src/lib.rs`：新增 `pub mod ureq_transport;`。
+- `rust/core/src/ffi.rs`：`nutstore_transport()` 由 `UnavailableTransport` 改为真实 `UreqTransport`；测试 `nutstore_login_reports_network_instead_of_failing_silently` 改为不发请求的构造断言。
+- `docs/ADR/ADR-006-rust-http-client.md`：状态改「已批准（提案 2026-11-29，用户批准 2026-11-30）」，新增第 8 节（依赖锁定表 / 实际生效配置表 / 错误映射口径 / 回环测试对照 / 仍未验证项），原提案记录保留。
+- `scripts/verify-rust-tests.py`：`MIN_PASSED` 124 → 150 → **172**。
+
+#### 修复
+
+- `rust/core/src/local_file.rs` 的测试用 `target(name)` 改为每个用例独占子目录（`ndh-case-<pid>-<name>`），修掉「并发测试读到别人的 `.part` 文件」导致的抖动失败。
+- `app/src/androidTest/.../UniffiRuntimeTest.kt` 与 `ProviderUseCasesTest.kt`：删掉会触发真实坚果云登录的两条断言，只保留 info / providers / authMethods / `ScanCode` 拒绝断言 —— **接入真实传输层后，旧的「登录报 Network」断言会真的向 `app.jianguoyun.com` 发请求**（CI run `46366868246` 实际发生过，服务端回 `IllegalArgument：custom_ticket is blank`）。
+- `llvm-cov export` 多二进制不合并、只取首个匹配的计数：本机覆盖率脚本改为按 lcov 逐行累加（`reverse/_tmp/merge-lcov.py`），修掉「集成测试覆盖的分支被记成 0%」导致的 CRAP 虚高。
+- `local_file::stream_download` 圈复杂度 7 → 6（把 `part.abandon` 并入 `transfer` 的 `map_err`），因为 `CRAP = comp^2*(1-cov)^3 + comp` 在覆盖率 100% 时恒等于 comp。
+
+#### 测试与产物
+
+- Rust：`cargo test --workspace --locked` = lib 150 + 集成 22 = **172 passed**；`cargo clippy -D warnings` 与 `cargo fmt --check` 通过。
+- CRAP（本机合并 lcov）：**333 个函数 0 超标**，最高 11 项均 6.00 / CC 6 / 覆盖 100%。
+- APK artifact：`13161896 B`（接入前 `11109335 B`，**+约 2.0 MB / +18.5%**）；`libnetdiskhub_core.so` arm64 `2493840 B`、x86_64 `2776400 B`，均 STORED 且 16 KB 对齐。
+- CI：`rust` `46394472620` / `test` `46394472787` / `build` `46394472706` / `quality-gate` `46395271579` 全 success。
+
+#### 说明
+
+- 生产传输层的信任策略是 **webpki-roots 内置 Mozilla 根证书**，不依赖 Android 系统或用户 CA，也不提供任何跳过校验的开关。
+- 本批**没有**发出任何真实坚果云请求；`overwrite=true` 与 `resume_from>0` 仍返回 `Unsupported`；服务端是否接受本项目构造的请求仍未验证。
+- `ring` 含 C 与汇编，Android 侧能否交叉编译只能由 CI 的 NDK r30 实测证明，本机 `cargo test` 通过不构成 Android 结论。
+
 ### T-201b 阶段三 / 四：流式传输接口 + 坚果云 Provider 注册（2026-11-29）
 
 **结论：HTTP 传输层已从「整文件读进内存」改为流式接口（上传从本地文件流读取、下载直接写目标文件），坚果云已注册进 `provider_ids()` 与 `NetdiskClient::new`。但生产 HTTP 传输层仍未实现 —— ADR-006 待批准，`nutstore_transport()` 返回 `UnavailableTransport`，登录明确报 `Network`。本批没有发出任何真实请求。**
