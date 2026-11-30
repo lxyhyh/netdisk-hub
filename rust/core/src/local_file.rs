@@ -1,14 +1,18 @@
 //! 本地文件读写：下载落盘与上传读盘。
 //!
 //! 真实 Adapter 的传输是流式的：上传只把路径交给传输层，下载把响应直接写进
-//! 目标文件，两边都不把整个文件读进内存。两个 MockProvider 用的是内存载荷
-//! （它们没有真实网络），但落盘语义与真实 Adapter 完全一致。
+//! 目标文件旁边的临时文件，两边都不把整个文件读进内存。两个 MockProvider 用的是
+//! 内存载荷（它们没有真实网络），但落盘语义与真实 Adapter 完全一致。
+//!
+//! 下载的落盘规则：先写 `<目标名>.<pid>.<序号>.part`，字节数与元数据核对通过后
+//! 才 rename 到目标路径。中途失败只删临时文件，**已有的目标文件保持原样**。
 //!
 //! 这一层不认识任何网盘错误码：失败时把状态码与错误体原样交回调用方，
 //! 由各 Adapter 自己映射成统一错误。
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::error::NetdiskError;
 use crate::http::{HttpRequest, HttpTransport, RequestBody};
@@ -16,11 +20,10 @@ use crate::model::{TransferOpts, TransferReport};
 
 /// 流式下载的结果。
 ///
-/// failure 为 Some 时，本次写入的内容已经被丢弃（首次下载）或保留调用方的
-/// 已有前缀（续传），bytes 为 0。
+/// failure 为 Some 时本次没有写入任何数据，目标文件保持原样（原本不存在就仍然不存在），
+/// bytes 为 0。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DownloadStream {
-    pub resumed_from: u64,
     pub bytes: u64,
     pub failure: Option<StreamFailure>,
 }
@@ -43,7 +46,7 @@ pub(crate) fn write_download(
     let total = data.len() as u64;
     let resumed_from = options.resume_from.min(total);
     let tail = &data[resumed_from as usize..];
-    let mut file = open_download_target(to, resumed_from)?;
+    let mut file = open_append_or_create(to, resumed_from)?;
     file.write_all(tail)
         .map_err(|err| NetdiskError::internal(format!("写本地文件失败：{err}")))?;
     Ok(TransferReport {
@@ -52,30 +55,28 @@ pub(crate) fn write_download(
     })
 }
 
-/// 流式下载：把响应体直接写进目标文件。
+/// 流式下载：把响应体写进临时文件，核对长度后原子替换目标文件。
 ///
-/// 续传起点由本地已有长度夹紧，避免超出文件末尾。失败时删掉本次新建的
-/// 不完整文件（首次下载），续传场景保留调用方自己写进去的前缀。
+/// expected_bytes 来自 stat/列表元数据：
+/// - 有值时它同时是传输层的读取上限和成功判据（实际字节数必须完全相等）；
+/// - 为 None 时不设上限，只按传输层返回的字节数落盘。
+///
+/// 任何失败都不会破坏已存在的目标文件：临时文件被删除，原文件原封不动。
 pub(crate) fn stream_download(
     transport: &dyn HttpTransport,
     request: &HttpRequest,
     to: &Path,
-    requested_resume: u64,
+    expected_bytes: Option<u64>,
 ) -> Result<DownloadStream, NetdiskError> {
-    let resumed_from = resume_point(to, requested_resume);
-    let mut file = open_download_target(to, resumed_from)?;
-    let outcome = match transport.download_to(request, &mut file) {
-        Ok(outcome) => outcome,
-        Err(err) => {
-            discard_partial(to, resumed_from);
-            return Err(err);
-        }
-    };
-    drop(file);
+    let mut part = PartFile::create(to)?;
+    let outcome =
+        match transport.download_to(request, part.writer(), expected_bytes.unwrap_or(u64::MAX)) {
+            Ok(outcome) => outcome,
+            Err(err) => return Err(part.abandon(err)),
+        };
     if !outcome.is_success() {
-        discard_partial(to, resumed_from);
+        part.remove();
         return Ok(DownloadStream {
-            resumed_from,
             bytes: 0,
             failure: Some(StreamFailure {
                 status: outcome.status,
@@ -83,27 +84,83 @@ pub(crate) fn stream_download(
             }),
         });
     }
+    if let Some(expected) = expected_bytes
+        && outcome.bytes != expected
+    {
+        let detail = format!(
+            "下载长度与元数据不一致：期望 {expected} 字节，实际 {} 字节",
+            outcome.bytes
+        );
+        return Err(part.abandon(NetdiskError::Network { detail }));
+    }
+    part.commit()?;
     Ok(DownloadStream {
-        resumed_from,
         bytes: outcome.bytes,
         failure: None,
     })
 }
 
-/// 续传起点：调用方给的值不能超过本地已有长度。
-fn resume_point(to: &Path, requested: u64) -> u64 {
-    if requested == 0 {
-        return 0;
-    }
-    let existing = std::fs::metadata(to).map(|meta| meta.len()).unwrap_or(0);
-    requested.min(existing)
+/// 下载过程中的临时文件。
+///
+/// 只负责「建 → 写 → 要么删要么改名」，不关心 HTTP 语义。
+struct PartFile {
+    path: PathBuf,
+    target: PathBuf,
+    file: Option<std::fs::File>,
 }
 
-/// 失败时清理：只删本次新建的文件（续传时保留调用方的已有前缀）。
-fn discard_partial(to: &Path, resumed_from: u64) {
-    if resumed_from == 0 {
-        let _ = std::fs::remove_file(to);
+impl PartFile {
+    /// 在目标文件所在目录建一个唯一的临时文件。
+    fn create(to: &Path) -> Result<Self, NetdiskError> {
+        let path = part_path(to);
+        let file = std::fs::File::create(&path)
+            .map_err(|err| NetdiskError::invalid_argument(format!("无法写入本地文件：{err}")))?;
+        Ok(Self {
+            path,
+            target: PathBuf::from(to),
+            file: Some(file),
+        })
     }
+
+    fn writer(&mut self) -> &mut dyn Write {
+        self.file.as_mut().expect("临时文件已被消费")
+    }
+
+    /// 丢弃临时文件并返回传入的错误，避免每个失败分支各写一遍清理。
+    fn abandon(&mut self, error: NetdiskError) -> NetdiskError {
+        self.remove();
+        error
+    }
+
+    fn remove(&mut self) {
+        self.file = None;
+        let _ = std::fs::remove_file(&self.path);
+    }
+
+    /// 落盘完成后替换目标文件：先 flush 再 sync，最后 rename。
+    fn commit(&mut self) -> Result<(), NetdiskError> {
+        let failed =
+            |err: std::io::Error| NetdiskError::internal(format!("写入本地文件失败：{err}"));
+        if let Some(mut file) = self.file.take() {
+            file.flush().map_err(failed)?;
+            file.sync_all().map_err(failed)?;
+        }
+        std::fs::rename(&self.path, &self.target)
+            .map_err(|err| NetdiskError::internal(format!("替换目标文件失败：{err}")))?;
+        Ok(())
+    }
+}
+
+/// 临时文件名：同目录、隐藏前缀、带进程号与自增序号，避免并发下载互相覆盖。
+fn part_path(to: &Path) -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let name = to
+        .file_name()
+        .map(|value| value.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "download".to_string());
+    let unique = NEXT.fetch_add(1, Ordering::Relaxed);
+    let part_name = format!(".{name}.{}.{unique}.part", std::process::id());
+    to.with_file_name(part_name)
 }
 
 /// 上传请求体：只给传输层一个路径，由它自己按流读取。
@@ -132,8 +189,8 @@ pub(crate) fn payload_size(from: &Path, max_bytes: u64) -> Result<u64, NetdiskEr
     Ok(size)
 }
 
-/// 续传时追加、首次下载时新建。
-fn open_download_target(to: &Path, resumed_from: u64) -> Result<std::fs::File, NetdiskError> {
+/// 续传时追加、首次下载时新建（Mock 的内存载荷落盘用）。
+fn open_append_or_create(to: &Path, resumed_from: u64) -> Result<std::fs::File, NetdiskError> {
     let failed =
         |err: std::io::Error| NetdiskError::invalid_argument(format!("无法写入本地文件：{err}"));
     if resumed_from > 0 {
@@ -160,19 +217,36 @@ mod tests {
     }
 
     fn target(name: &str) -> PathBuf {
-        std::env::temp_dir().join(name)
+        let path = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_file(&path);
+        path
+    }
+
+    /// 临时文件（含残留的 .part）数量，用来断言失败后没有留下垃圾。
+    fn part_count(dir: &Path) -> usize {
+        std::fs::read_dir(dir)
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .filter(|entry| entry.file_name().to_string_lossy().ends_with(".part"))
+                    .count()
+            })
+            .unwrap_or(0)
     }
 
     #[test]
     fn stream_download_writes_the_body_and_reports_bytes() {
         let transport = RecordingTransport::single("hello");
         let out = target("netdiskhub-local-stream-ok.bin");
-        let _ = std::fs::remove_file(&out);
-        let outcome = stream_download(&transport, &request(), &out, 0).expect("应成功");
+        let outcome = stream_download(&transport, &request(), &out, Some(5)).expect("应成功");
         assert!(outcome.failure.is_none());
         assert_eq!(outcome.bytes, 5);
-        assert_eq!(outcome.resumed_from, 0);
         assert_eq!(std::fs::read(&out).unwrap(), b"hello");
+        assert_eq!(
+            part_count(&std::env::temp_dir()),
+            0,
+            "成功后不得留下临时文件"
+        );
         let _ = std::fs::remove_file(&out);
     }
 
@@ -180,9 +254,8 @@ mod tests {
     fn stream_download_reports_failure_and_removes_the_partial_file() {
         let transport = RecordingTransport::new(vec![HttpResponse::with_status(404, "not found")]);
         let out = target("netdiskhub-local-stream-fail.bin");
-        let _ = std::fs::remove_file(&out);
         let outcome =
-            stream_download(&transport, &request(), &out, 0).expect("错误响应也是正常返回");
+            stream_download(&transport, &request(), &out, None).expect("错误响应也是正常返回");
         let failure = outcome.failure.expect("必须带回失败信息");
         assert_eq!(failure.status, 404);
         assert!(failure.body.contains("not found"));
@@ -191,26 +264,91 @@ mod tests {
     }
 
     #[test]
-    fn stream_download_resumes_and_keeps_the_existing_prefix() {
-        let transport = RecordingTransport::single("world");
-        let out = target("netdiskhub-local-stream-resume.bin");
-        std::fs::write(&out, b"hello ").unwrap();
-        let outcome = stream_download(&transport, &request(), &out, 6).expect("应成功");
-        assert_eq!(outcome.resumed_from, 6);
-        assert_eq!(std::fs::read(&out).unwrap(), b"hello world");
+    fn stream_download_keeps_the_existing_target_when_the_body_is_short() {
+        let out = target("netdiskhub-local-stream-short.bin");
+        std::fs::write(&out, b"original").unwrap();
+        let transport = RecordingTransport::single("abc");
+        let error = stream_download(&transport, &request(), &out, Some(10))
+            .expect_err("长度与元数据不一致必须失败");
+        match error {
+            NetdiskError::Network { detail } => {
+                assert!(detail.contains("期望 10 字节"), "实际 {detail}");
+            }
+            other => panic!("应为 Network，实际 {other:?}"),
+        }
+        assert_eq!(
+            std::fs::read(&out).unwrap(),
+            b"original",
+            "失败不得破坏已有目标文件"
+        );
         let _ = std::fs::remove_file(&out);
     }
 
     #[test]
-    fn resume_point_never_exceeds_the_local_file_length() {
-        let out = target("netdiskhub-local-resume-point.bin");
-        std::fs::write(&out, b"abc").unwrap();
-        assert_eq!(resume_point(&out, 0), 0);
-        assert_eq!(resume_point(&out, 2), 2);
-        assert_eq!(resume_point(&out, 99), 3, "超出文件长度时夹紧到实际长度");
-        let missing = target("netdiskhub-local-resume-missing.bin");
-        let _ = std::fs::remove_file(&missing);
-        assert_eq!(resume_point(&missing, 5), 0, "文件不存在时从头开始");
+    fn stream_download_rejects_more_bytes_than_the_metadata_promised() {
+        let out = target("netdiskhub-local-stream-long.bin");
+        let transport = RecordingTransport::single("0123456789");
+        let error =
+            stream_download(&transport, &request(), &out, Some(4)).expect_err("超额响应必须失败");
+        assert!(
+            matches!(error, NetdiskError::Network { .. }),
+            "实际 {error:?}"
+        );
+        assert!(!out.exists(), "失败后不得写出目标文件");
+    }
+
+    #[test]
+    fn stream_download_without_metadata_accepts_the_body_as_is() {
+        let out = target("netdiskhub-local-stream-unknown.bin");
+        let transport = RecordingTransport::single("whatever");
+        let outcome = stream_download(&transport, &request(), &out, None).expect("应成功");
+        assert_eq!(outcome.bytes, 8);
+        assert_eq!(std::fs::read(&out).unwrap(), b"whatever");
+        let _ = std::fs::remove_file(&out);
+    }
+
+    #[test]
+    fn stream_download_reports_transport_errors_without_touching_the_target() {
+        let out = target("netdiskhub-local-stream-io.bin");
+        std::fs::write(&out, b"keep-me").unwrap();
+        let transport = crate::http::FailingTransport::new("连接被重置");
+        let error = stream_download(&transport, &request(), &out, Some(7))
+            .expect_err("传输层错误必须向上抛");
+        match error {
+            NetdiskError::Network { detail } => assert_eq!(detail, "连接被重置"),
+            other => panic!("应为 Network，实际 {other:?}"),
+        }
+        assert_eq!(std::fs::read(&out).unwrap(), b"keep-me");
+        let _ = std::fs::remove_file(&out);
+    }
+
+    #[test]
+    fn part_paths_are_unique_and_live_next_to_the_target() {
+        let out = Path::new("/tmp/netdiskhub-part-name.bin");
+        let first = part_path(out);
+        let second = part_path(out);
+        assert_ne!(first, second, "并发下载不得共用同一个临时文件");
+        assert_eq!(first.parent(), out.parent());
+        let name = first.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(
+            name.starts_with(".netdiskhub-part-name.bin."),
+            "实际 {name}"
+        );
+        assert!(name.ends_with(".part"), "实际 {name}");
+    }
+
+    #[test]
+    fn write_download_reports_resume_and_keeps_the_prefix() {
+        let out = target("netdiskhub-local-write-resume.bin");
+        std::fs::write(&out, b"hello ").unwrap();
+        let options = TransferOpts {
+            overwrite: false,
+            resume_from: 6,
+        };
+        let report = write_download(b"hello world", &out, &options).expect("应成功");
+        assert_eq!(report.resumed_from, 6);
+        assert_eq!(report.bytes, 5);
+        assert_eq!(std::fs::read(&out).unwrap(), b"hello world");
         let _ = std::fs::remove_file(&out);
     }
 
@@ -227,12 +365,11 @@ mod tests {
     #[test]
     fn payload_size_rejects_missing_paths_and_directories() {
         let missing = target("netdiskhub-local-payload-missing.bin");
-        let _ = std::fs::remove_file(&missing);
         assert!(matches!(
             payload_size(&missing, 8),
             Err(NetdiskError::InvalidArgument { .. })
         ));
-        let dir = target("netdiskhub-local-payload-dir");
+        let dir = std::env::temp_dir().join("netdiskhub-local-payload-dir");
         std::fs::create_dir_all(&dir).unwrap();
         let error = payload_size(&dir, 8).expect_err("目录不是可上传的文件");
         match error {

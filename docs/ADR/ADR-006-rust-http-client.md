@@ -1,6 +1,7 @@
 # ADR-006：Rust 侧生产 HTTP 传输层选型
 
-- 状态：**提案，待批准**（2026-11-29）
+- 状态：**已批准**（提案 2026-11-29，用户批准 2026-11-30）
+- 提案原文（第 1–7 节）原样保留；第 8 节记录批准后已发生的实施结果。
 - 关联任务：T-201b（坚果云生产 HTTP 传输层）
 - 决策人：用户
 - 影响范围：`rust/core/Cargo.toml` 新增依赖、`rust/core/src/http.rs` 新增实现、`.github/workflows/build.yml` 与 `rust.yml` 的构建时长
@@ -122,3 +123,69 @@
 
 未获批前：**不新增 `ureq` 或任何 HTTP 客户端依赖**；可以继续做不依赖新库的工作
 （传输接口的流式设计、现有代码整理、离线测试补强）。
+
+## 8. 实施结果（批准后落地，2026-11-30）
+
+> 本节由实施者填写，只记录**已经发生**的事实。第 6 节的四项未验证事项在 CI 跑通前继续标注为待验证。
+
+### 8.1 依赖锁定
+
+| 包 | 版本 | 来源 |
+|---|---|---|
+| ureq | 3.5.2 | `rust/core/Cargo.toml` 显式 `=3.5.2`，`default-features = false`，`features = ["rustls", "gzip"]` |
+| rustls | 0.23.46 | ureq 的 rustls feature 传递依赖 |
+| ring | 0.17.14 | ureq 的 `_ring` feature 传递依赖（TLS 实现） |
+| webpki-roots | 1.0.12 | ureq 的 `rustls-webpki-roots` feature 传递依赖 |
+| rcgen | 0.14.10 | 仅 `[dev-dependencies]`，生产产物不含 |
+
+`Cargo.lock` 一并提交，所有 Cargo 命令带 `--locked`。
+
+### 8.2 实际生效的传输层配置
+
+源码：`rust/core/src/ureq_transport.rs`（`UreqTransport::build`）
+
+| 项 | 取值 | 对应要求 |
+|---|---|---|
+| `https_only` | `true` | 仅 HTTPS，明文请求在建立连接前即被拒 |
+| `disable_verification` | `false`（无任何可关闭它的入口） | 证书校验恒定开启 |
+| 信任根 | `RootCerts::WebPki`（内置根证书） | 不依赖系统/用户 CA，抓包根证书无法冒充服务端 |
+| `max_redirects` | `0` + `max_redirects_will_error` | 不跟随重定向；3xx 由本项目映射为错误，绝不当成功 |
+| `redirect_auth_headers` | `Never` | Authorization 不会流向任何跳转目标 |
+| `proxy` | `None` | 不读环境代理变量 |
+| `http_status_as_error` | `false` | 4xx/5xx 以响应原样交给 Adapter 解析错误信封（含 304 语义） |
+| 超时 | resolve 10s / connect 20s / send_request 30s / send_body 600s / recv_response 60s / recv_body 600s / global 默认不设 | 每个阶段都有明确上限 |
+| 元数据响应体上限 | 8 MiB（`MAX_METADATA_BODY`） | 列目录、getUserInfo、登录响应 |
+| 下载错误体上限 | 8 KiB（`http::MAX_ERROR_BODY`） | 失败响应只留前 8 KiB 供映射业务码 |
+
+### 8.3 错误映射口径
+
+**只按错误种类给固定中文文案，不拼接 ureq 的 Display。** ureq 的 `RequireHttpsOnly`、`BadUri`、`ConnectProxyFailed` 等变体的 Display 都带完整 URL（可能含 query 里的 path 与签名参数），一律丢弃。
+
+io 层错误按 `ErrorKind` 分类（`classify_io_error`）：`InvalidData` → TLS 握手失败或证书校验不通过；`TimedOut`/`WouldBlock` → 请求超时；`ConnectionRefused` → 无法建立连接；`UnexpectedEof`/`ConnectionAborted`/`ConnectionReset` → 连接在传输完成前关闭；其余 → 网络请求失败。
+
+### 8.4 本地回环 HTTPS 测试（已实测）
+
+`rust/core/src/ureq_transport/tests.rs`，23 个用例，用 rcgen 现场签发 CA 与服务端证书、rustls 起本机回环服务端，**不访问任何真实域名**。
+
+| 要求 | 用例 |
+|---|---|
+| 普通 HTTP 被拒 | `plain_http_is_rejected_before_any_connection` |
+| 证书校验成功 | `trusted_root_completes_a_request` |
+| 证书校验失败 | `untrusted_certificate_fails_verification`、`empty_trust_store_never_means_trust_everything` |
+| 重定向不跟随 | `redirect_is_reported_and_never_followed`、`redirect_on_download_is_reported`（断言服务端只收到 1 个请求） |
+| 超时 | `slow_response_header_times_out` |
+| HTTP 错误状态保留 | `error_status_is_preserved_for_the_adapter`（4xx/5xx 不当网络错误） |
+| 元数据超上限 | `metadata_body_over_limit_stops_reading` |
+| 下载超额 / 截断 / 写盘失败 | `download_over_limit_is_reported_before_writing`、`download_truncated_body_is_reported`、`download_write_failure_is_reported` |
+| 大文件流式上传 | `upload_streams_file_body_with_content_length`（3 MiB，服务端校验 Content-Length 等于文件大小，非 chunked） |
+| 流式下载不整块入内存 | `download_is_streamed_in_bounded_chunks`（1 MiB 响应，每次 write ≤ 64 KiB） |
+| 错误与日志不泄漏敏感值 | `errors_never_leak_headers_paths_or_hosts`、`display_of_a_transport_error_has_no_request_details` |
+
+本机结果：`cargo test --workspace --locked` → **150 passed / 0 failed**（既有 127 + 新增 23）。
+
+### 8.5 仍未验证的事项
+
+1. 第 6 节的四项（ring 的 NDK 交叉编译、16 KB 对齐、编译时长、APK 体积）**必须等 CI 结果**，本机 host 测试通过不代表 Android 可构建。
+2. 真实坚果云服务端是否接受本传输层发出的请求——本任务书禁止发起任何真实请求，此项**从未验证**。
+3. `pup=1` 覆盖上传语义与 Range 续传是否被服务端接受——仍为 `Unsupported`，本次未放开。
+

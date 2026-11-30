@@ -12,3 +12,17 @@ crate-type = ["cdylib"]
 [dependencies]
 # 版本写死：UniFFI 的 scaffolding 与 bindgen 必须同版本，否则 contract 校验失败
 uniffi = "=0.32.2"
+
+# ADR-006（2026-11-29 批准）：生产 HTTP 传输层。
+# default-features = false + features = ["rustls", "gzip"] 是 ADR 里锁定的组合：
+# - rustls 分支自带 _ring（ring 后端）与 webpki-roots（Mozilla 内置根证书）；
+# - gzip 只带来纯 Rust 的 flate2/miniz_oxide，不引 C 依赖。
+# 不启用 cookies（本项目不需要 CookieJar）、不启用 json/brotli/charset/multipart。
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls", "gzip"] }
+
+[dev-dependencies]
+# 只用于 loopback 本地 HTTPS 测试服务：rustls 起 TLS 服务端，rcgen 现场签测试证书。
+# 二者都不会进入 Android 产物（cargo 的 dev-dependencies 不参与 cargo build / cargo ndk）。
+# 生产证书验证不因此放宽：测试只替换「信任哪些根证书」，从不关闭校验。
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"] }

@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::error::NetdiskError;
-use crate::http::{HttpTransport, UnavailableTransport};
+use crate::http::HttpTransport;
 use crate::mock_alpha::MockAlpha;
 use crate::mock_beta::MockBeta;
 use crate::model::{
@@ -20,6 +20,7 @@ use crate::model::{
 };
 use crate::nutstore_backend::NutstoreBackend;
 use crate::provider::{ProviderBackend, SessionContext};
+use crate::ureq_transport::UreqTransport;
 
 /// 已注册的 Provider 标识列表。Kotlin 用它渲染账号类型选择器。
 /// 把边界上传进来的 RemotePath 重新规范化一遍。
@@ -40,15 +41,16 @@ pub fn provider_ids() -> Vec<String> {
     ]
 }
 
-/// 坚果云 Provider 用的传输层。
+/// 坚果云 Provider 用的传输层：ADR-006 批准的 ureq 实现。
 ///
-/// 生产 HTTP 传输层（ADR-006）尚未获批与接入，这里返回占位实现：
-/// 它能构造、能被枚举，但**任何请求都会立刻失败**，不会产生真实的
-/// DNS / TCP / TLS 流量。等 ADR-006 获批并实现生产传输层后，只改这一个函数。
+/// 这里只构造、不发请求：UreqTransport::new() 只是把 ureq 的 Config 装好，
+/// 域名解析与 TCP/TLS 建连都发生在真正调用 execute / send_file / download_to 时。
+fn nutstore_transport_impl() -> Arc<UreqTransport> {
+    Arc::new(UreqTransport::new())
+}
+
 fn nutstore_transport() -> Arc<dyn HttpTransport> {
-    Arc::new(UnavailableTransport::new(
-        "坚果云生产 HTTP 传输层尚未接入（ADR-006 待批准）",
-    ))
+    nutstore_transport_impl()
 }
 
 /// 构造坚果云 Adapter。创建时不发任何请求。
@@ -275,8 +277,8 @@ mod tests {
 
     #[test]
     fn nutstore_client_is_created_without_any_request() {
-        // 创建句柄与读 info 都不得发请求：占位传输层一旦被调用就会返回 Network，
-        // 而下面两步都必须正常返回。
+        // 创建句柄与读 info 都不得发请求：真实传输层一旦被调用就会真的建连，
+        // 而下面几步必须能在完全不触网的前提下返回。
         let client = NetdiskClient::new("nutstore".to_string()).unwrap();
         let info = client.info();
         assert_eq!(info.id, "nutstore");
@@ -286,19 +288,21 @@ mod tests {
     }
 
     #[test]
-    fn nutstore_login_reports_network_instead_of_failing_silently() {
-        // 传输层未接入时必须给出明确的 Network 错误，不能伪造成功。
-        let client = NetdiskClient::new("nutstore".to_string()).unwrap();
-        match client.connect(&AuthInput::Password {
-            account: "someone@example.test".to_string(),
-            password: "secret".to_string(),
-        }) {
-            Ok(_) => panic!("传输层未接入时登录不得成功"),
-            Err(NetdiskError::Network { detail }) => {
-                assert!(detail.contains("传输层"), "实际 {detail}");
-            }
-            Err(other) => panic!("应为 Network，实际 {other:?}"),
-        }
+    fn nutstore_transport_is_the_reviewed_https_only_agent() {
+        // 生产传输层已接上 ureq（ADR-006）。这里只断言配置，不发任何请求：
+        // 一旦真的连网，CI 就会去碰 app.jianguoyun.com，那是任务书明令禁止的。
+        let transport = nutstore_transport_impl();
+        let config = transport.agent().config();
+        assert!(config.https_only(), "只允许 HTTPS");
+        assert_eq!(config.max_redirects(), 0, "不跟随重定向");
+        assert!(
+            config.proxy().is_none(),
+            "不使用环境代理，避免把请求转给中间人"
+        );
+        assert!(
+            !config.tls_config().disable_verification(),
+            "证书校验不允许被关闭"
+        );
     }
 
     #[test]

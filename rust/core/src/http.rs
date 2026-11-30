@@ -220,13 +220,18 @@ pub trait HttpTransport: Send + Sync {
 
     /// 把响应体直接写进 sink，不在内存里攒整个文件。
     ///
+    /// max_bytes 是响应体的硬上限，由调用方按本地已有的元数据给出：超过这个
+    /// 字节数必须立刻失败，不得先写满磁盘再报错。实现返回的 bytes 必须等于
+    /// 实际写进 sink 的字节数。
+    ///
     /// 默认实现返回 Unsupported，理由同上。
     fn download_to(
         &self,
         request: &HttpRequest,
         sink: &mut dyn Write,
+        max_bytes: u64,
     ) -> Result<StreamResponse, NetdiskError> {
-        let _ = (request, sink);
+        let _ = (request, sink, max_bytes);
         Err(NetdiskError::Unsupported {
             detail: "当前传输层没有实现流式下载".to_string(),
         })
@@ -305,8 +310,14 @@ impl HttpTransport for RecordingTransport {
         &self,
         request: &HttpRequest,
         sink: &mut dyn Write,
+        max_bytes: u64,
     ) -> Result<StreamResponse, NetdiskError> {
         let response = self.next_response(request)?;
+        if response.body.len() as u64 > max_bytes {
+            return Err(NetdiskError::Network {
+                detail: format!("响应体超过上限 {max_bytes} 字节"),
+            });
+        }
         if response.status >= 400 {
             return Ok(StreamResponse::failed(response.status, response.body));
         }
@@ -331,6 +342,23 @@ impl FailingTransport {
 
 impl HttpTransport for FailingTransport {
     fn execute(&self, _request: &HttpRequest) -> Result<HttpResponse, NetdiskError> {
+        Err(NetdiskError::Network {
+            detail: self.detail.clone(),
+        })
+    }
+
+    fn send_file(&self, _request: &HttpRequest) -> Result<HttpResponse, NetdiskError> {
+        Err(NetdiskError::Network {
+            detail: self.detail.clone(),
+        })
+    }
+
+    fn download_to(
+        &self,
+        _request: &HttpRequest,
+        _sink: &mut dyn Write,
+        _max_bytes: u64,
+    ) -> Result<StreamResponse, NetdiskError> {
         Err(NetdiskError::Network {
             detail: self.detail.clone(),
         })
@@ -371,6 +399,7 @@ impl HttpTransport for UnavailableTransport {
         &self,
         _request: &HttpRequest,
         _sink: &mut dyn Write,
+        _max_bytes: u64,
     ) -> Result<StreamResponse, NetdiskError> {
         Err(NetdiskError::Network {
             detail: self.detail.clone(),
@@ -464,7 +493,7 @@ mod tests {
         let transport = RecordingTransport::single("streamed payload");
         let mut sink: Vec<u8> = Vec::new();
         let outcome = transport
-            .download_to(&sample_request(), &mut sink)
+            .download_to(&sample_request(), &mut sink, 1024)
             .expect("流式下载应成功");
         assert!(outcome.is_success());
         assert_eq!(outcome.bytes, 16);
@@ -479,7 +508,7 @@ mod tests {
         )]);
         let mut sink: Vec<u8> = Vec::new();
         let outcome = transport
-            .download_to(&sample_request(), &mut sink)
+            .download_to(&sample_request(), &mut sink, 1024)
             .expect("错误响应也是正常返回");
         assert!(!outcome.is_success());
         assert_eq!(outcome.status, 404);
@@ -488,11 +517,20 @@ mod tests {
         assert!(outcome.error_text().contains("ObjectNotFound"));
     }
 
+    /// 只实现 execute 的传输层，专门用来验证 trait 的流式方法默认实现。
+    struct BareTransport;
+
+    impl HttpTransport for BareTransport {
+        fn execute(&self, _request: &HttpRequest) -> Result<HttpResponse, NetdiskError> {
+            Ok(HttpResponse::with_status(200, "ok"))
+        }
+    }
+
     #[test]
     fn default_streaming_methods_are_unsupported() {
-        let transport = FailingTransport::new("不该被用到");
+        let transport = BareTransport;
         let mut sink: Vec<u8> = Vec::new();
-        match transport.download_to(&sample_request(), &mut sink) {
+        match transport.download_to(&sample_request(), &mut sink, u64::MAX) {
             Err(NetdiskError::Unsupported { detail }) => assert!(detail.contains("流式下载")),
             other => panic!("应返回 Unsupported，实际 {other:?}"),
         }
@@ -525,7 +563,7 @@ mod tests {
             }
         }
         let mut sink: Vec<u8> = Vec::new();
-        match transport.download_to(&sample_request(), &mut sink) {
+        match transport.download_to(&sample_request(), &mut sink, u64::MAX) {
             Err(NetdiskError::Network { detail }) => assert!(detail.contains("生产传输层未接入")),
             other => panic!("应返回 Network，实际 {other:?}"),
         }

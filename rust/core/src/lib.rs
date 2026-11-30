@@ -24,6 +24,7 @@ pub mod nutstore_backend;
 pub mod nutstore_files;
 pub mod nutstore_wire;
 pub mod provider;
+pub mod ureq_transport;
 
 /// CI 构建探针：被 `scripts/verify-apk-native-libs.py` 与 `rust.yml` 用于确认
 /// `libnetdiskhub_core.so` 真的被编出来并打进 APK。返回值无业务含义。

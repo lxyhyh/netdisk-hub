@@ -293,12 +293,13 @@ impl ProviderBackend for NutstoreBackend {
                 version,
                 self.headers(state),
             );
+            // 元数据里的 size 是本地的权威长度：既当读取上限，也当成功判据。
             let outcome =
-                local_file::stream_download(&*self.transport, &request, to, options.resume_from)?;
+                local_file::stream_download(&*self.transport, &request, to, Some(meta.size))?;
             match outcome.failure {
                 None => Ok(TransferReport {
                     bytes: outcome.bytes,
-                    resumed_from: outcome.resumed_from,
+                    resumed_from: 0,
                 }),
                 Some(failure) => Err(files::map_file_error(failure.status, &failure.body, from)),
             }
