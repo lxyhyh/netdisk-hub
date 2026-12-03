@@ -1,0 +1,39 @@
+package com.netdiskhub.app.ui
+
+/** 一次性的用户提示。kind 决定界面用普通还是错误样式呈现。 */
+data class UiNotice(
+    val text: String,
+    val isError: Boolean,
+)
+
+/**
+ * 整个应用界面状态。
+ *
+ * 只放界面真正需要读的字段：没有 token、没有 Session、没有密码以外的凭据。
+ * [password] 只用于输入框回显，登录尝试一结束就清空。
+ */
+data class AppUiState(
+    val account: String = "",
+    val password: String = "",
+    val accountError: String? = null,
+    val passwordError: String? = null,
+    val loginInProgress: Boolean = false,
+    val loginError: String? = null,
+    val loggedIn: Boolean = false,
+    val providerName: String = "",
+    val trail: List<String> = rootTrail(),
+    val entries: List<RemoteEntry> = emptyList(),
+    val listLoading: Boolean = false,
+    val listError: String? = null,
+    val nextCursor: String? = null,
+    val hasMore: Boolean = false,
+    val loadingMore: Boolean = false,
+    val downloadingPath: String? = null,
+    val notice: UiNotice? = null,
+) {
+    /** 当前目录：层级栈的最后一个元素，永远不是空串。 */
+    val currentPath: String get() = currentPathOf(trail)
+
+    /** 是否还能返回上级。 */
+    val canGoUp: Boolean get() = trail.size > 1
+}

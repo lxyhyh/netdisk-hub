@@ -15,7 +15,7 @@ import os
 import sys
 import xml.etree.ElementTree as ET
 
-EXPECTED_MIN = 25
+EXPECTED_MIN = 33
 
 T003 = [
     "t01_nativeLibrariesAreLoaded",
@@ -34,6 +34,17 @@ T201B = [
     "nutstoreIsEnumerableWithoutTouchingTheNetwork",
     "nutstoreRejectsScanLoginAsUnsupported",
     "t11_nutstoreClientIsRegisteredWithoutNetwork",
+]
+
+T202 = [
+    "loginListsTheRootDirectoryAndKeepsTheSession",
+    "pagingAppendsTheNextPageInsteadOfDroppingTheCursor",
+    "enteringAndLeavingADirectoryUsesProviderPaths",
+    "downloadCopiesTheRemoteFileIntoTheSaveTarget",
+    "downloadingADirectoryIsIgnored",
+    "wrongPasswordIsReportedAndLeavesNoSession",
+    "blankFieldsFailWithoutTouchingTheProvider",
+    "logoutReturnsToTheLoginScreenAndDropsTheListing",
 ]
 
 T103 = [
@@ -99,13 +110,13 @@ def main() -> int:
         print("::error::只跑了 %d 条用例，少于预期的 %d 条" % (tests, EXPECTED_MIN))
         rc = 1
 
-    missing = [name for name in (T003 + T103 + T201B) if name not in names]
+    missing = [name for name in (T003 + T103 + T201B + T202) if name not in names]
     if missing:
         print("::error::缺少这些用例的结果: %s" % ", ".join(missing))
         rc = 1
 
     if rc == 0:
-        print("OK: %d 条用例全部通过，T-003 十项与 T-103 十二项均在真实设备上执行" % tests)
+        print("OK: %d 条用例全部通过，T-003 十项、T-103 十二项与 T-202 八项均在真实设备上执行" % tests)
     return rc
 
 
