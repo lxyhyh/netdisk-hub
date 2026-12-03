@@ -4,6 +4,43 @@
 
 ## [未发布]
 
+### T-202：坚果云 Android 端到端功能切片（登录 / 目录浏览 / 下载）（2026-12-03）
+
+**结论：把 Android 端从「只有静态首页」推进到「用户可以在手机上实际操作坚果云」。交付完整链路：打开 App → 输入账号密码 → 主动登录 → 查看根目录 → 进入子目录 → 选择文件 → 下载到手机。`build` run `47004358803` 33 条仪器测试全绿，`quality-gate` run `47006206287` 两个 job 全绿。本批没有登录真实账号，没有发出任何真实坚果云请求。**
+
+#### 新增
+
+- `app/src/main/kotlin/com/netdiskhub/app/ui/AppController.kt`（313 行）：登录 / 列目录 / 翻页 / 进入 / 返回上级 / 刷新 / 下载 / 退出 / 关闭的完整状态机。所有网关调用经唯一的 `submit` 入口在 worker 上执行；`submitted` / `finished` 两个 `AtomicLong` 让等待按任务计数收敛（一次登录会串起「登录 → 读目录」两段）。
+- `app/src/main/kotlin/com/netdiskhub/app/ui/AppViewModel.kt`（70 行）：`State<AppUiState>` 暴露状态，`onCleared` 释放 controller 与线程池，`Factory` 建单线程 executor 与缓存目录。
+- `app/src/main/kotlin/com/netdiskhub/app/ui/NetdiskHubApp.kt`（244 行）：登录页（账号 / 密码 / 登录按钮 / 登录中 / 错误提示）与目录页（文件与文件夹区分、大小、进入、返回上级、刷新、加载更多、空目录与失败状态）。
+- `app/src/main/kotlin/com/netdiskhub/app/ui/`：`AppUiState.kt`、`LoginValidation.kt`、`DirectoryTrail.kt`、`ByteSize.kt`、`EntryDisplay.kt`、`SaveTarget.kt`、`AndroidSaveTarget.kt`、`ProviderCatalog.kt`。纯逻辑与界面分开，前者可被宿主机单测覆盖。
+- `app/src/main/kotlin/com/netdiskhub/app/usecase/ProviderGateway.kt` 与 `UseCaseProviderGateway.kt`：让 ViewModel 不直接依赖 cdylib，只暴露 `providers` / `openSession` / `closeSession` / `listFiles` / `download` 五个操作（未开放的操作不进入界面可达面）。
+- `app/src/test/kotlin/com/netdiskhub/app/ui/`：`AppControllerTest.kt`（20）、`LoginValidationTest.kt`（4）、`MessageForTest.kt`（4）、`DirectoryTrailTest.kt`（4）、`ByteSizeTest.kt`（3）、`EntryLabelTest.kt`（5）、`FakeGateway.kt`。
+- `app/src/androidTest/kotlin/com/netdiskhub/app/AppControllerIntegrationTest.kt`（8 条）：界面状态机 + 真实 UseCase + 真实 UniFFI + Rust `mock-alpha` 的整链验证。
+
+#### 修改
+
+- `app/src/main/kotlin/com/netdiskhub/app/MainActivity.kt`：由 23 行静态 `Text("Netdisk Hub")` 改为 56 行真实界面宿主 —— 持 ViewModel、注册 `ACTION_CREATE_DOCUMENT`、把选中的 Uri 交回 ViewModel。ViewModel 用 `ViewModelProvider(this, factory)[...]` 获取，不引入 `activity-ktx`。
+- `scripts/verify-jvm-tests.py`：`MIN_TESTS` 63 → **72**；`REQUIRED_CASES` 追加 5 条 `EntryLabelTest` 用例名。
+- `scripts/verify-android-test-results.py`：`EXPECTED_MIN` 25 → **33**；新增 `T202` 八条用例名并纳入 `missing` 判定。
+- `.github/workflows/quality-gate.yml`：Gate 4 追加 `--exclude com.netdiskhub.app.ui.NetdiskHubAppKt`。理由写进注释：`@Composable` 函数在宿主机没有调用者、覆盖率恒 0，Compose 编译器展开本身抬圈复杂度；取值 / 分支 / 格式化逻辑已全部移到 `LoginValidation` / `DirectoryTrail` / `ByteSize` / `EntryDisplay` / `AppUiState` / `AppController`，那些文件仍在门禁内。
+
+#### 修复
+
+- 仪器用例的分页假设错误：`loginListsTheRootDirectoryAndKeepsTheSession` 与 `downloadCopiesTheRemoteFileIntoTheSaveTarget` 在 run `47002671941` 失败 —— Mock Alpha 根目录 4 项、默认页长 2，`readme.md` 在第二页。新增 `loadAllPages()` 辅助，翻到底再断言（commit `7a2cbfa`）。
+
+#### 测试与产物
+
+- JVM 单测 72 条（`scripts/verify-jvm-tests.py` 的 `MIN_TESTS` 同步为 72）。
+- 仪器测试 `tests=33 failures=0 errors=0 skipped=0`，日志原文「OK: 33 条用例全部通过，T-003 十项、T-103 十二项与 T-202 八项均在真实设备上执行」。
+- APK artifact `app-debug-apk` id `15672595291`、`13213798 B`、digest `sha256:956166499a975bba16f2c798a3d3289bbf66fbd9458a9f00b3159a5d3d4ed4c4`。
+
+#### 说明
+
+- 凭据只在内存中传递，登录尝试结束（成功或失败）后密码输入状态立即清空；不写 SharedPreferences、不写文件、不打日志；`SessionHandle.toString()` 只输出句柄 id 与 providerId。
+- 不使用 OAuth / WebView / Cookie 提取 / 手动 token 导入；收到 `HUMAN_VERIFICATION_REQUIRED` 如实提示并终止。
+- 测试全部走虚构账号 `alpha@example.test`，CI 不发送任何真实坚果云请求。
+- 仍未验证：真实账号登录、验证码 / 二次验证、服务端是否接受本项目构造的请求。
 ### T-201b 阶段二：ureq 生产 HTTP 传输层接入（2026-11-30）
 
 **结论：ADR-006 获用户批准，`ureq =3.5.2` 生产传输层已接入 `HttpTransport` 的 `execute` / `send_file` / `download_to`，仅 HTTPS、证书校验恒定开启、不跟随重定向、不使用环境代理、六段超时全配置、元数据体 8 MiB / 错误体 8 KiB 上限。回环 HTTPS 测试（rustls + rcgen 现场签发 CA）覆盖任务书第十项十点。Rust 测试 172 条、仪器测试 25 条、CRAP 333 个函数 0 超标，四个 workflow 在 commit `c9dc9a8` 全绿。本批没有发出任何真实坚果云请求。**

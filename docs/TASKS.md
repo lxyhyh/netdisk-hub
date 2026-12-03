@@ -1,6 +1,6 @@
 # 任务卡（TASKS）
 
-- 最后更新：2026-11-30（**T-201b 完成**：生产 HTTP 传输层（ureq 3.5.2，ADR-006 已批准）已接入 `send_file` / `download_to`，仅 HTTPS、证书校验恒定开启、不跟随重定向、不使用环境代理、六段超时全配置、元数据体 8 MiB / 错误体 8 KiB 上限；回环 HTTPS 测试覆盖任务书第十项十点；Rust 172 条测试与 25 条仪器测试在 CI 全绿，CRAP 333 个函数 0 超标。**仍未发出任何真实坚果云请求**。<br>此前：2026-11-29（**T-201b 阶段三 / 四完成**：HTTP 传输层已改为流式接口（`send_file` / `download_to`），上传不再整文件进内存；坚果云已注册进 `provider_ids()` 与 `NetdiskClient::new`，构造与枚举不触网；生产 ureq 传输层仍待 ADR-006 批准，当前以 `UnavailableTransport` 占位并在登录时明确返回 `Network`。<br>此前：2026-11-29（**MVP 正式锁定**：T-005R 的 Go 判定获用户批准，MVP 锁定坚果云（第一家）+ 百度网盘（第二家），`docs/SCOPE.md` §4.1 已落定；百度登录路径按 A/B/C 分档校正——A 尚不具备完整独立实现条件、B 仍需攻关、C 为优先实现路径；新增 **T-201b 坚果云生产 HTTP 传输层**任务卡，ADR-006 提案待批准，未新增任何 HTTP 客户端依赖。<br>此前：2026-11-28（**T-003 / T-103 完成**：仪器测试在 CI 真实跑通 —— `build` run 46150707856 于 API 36 模拟器上 22 条用例全绿（T-003 十项 + T-103 十二项），APK 产物已下载核验；期间记录 android-37 镜像 RegionSampling 崩溃与三条测试自身缺陷的修复。<br>此前：2026-11-28（**T-101 / T-102 完成**：统一 Provider 接口（模型 / 认证输入 / 不透明会话 / 十类统一错误 / 九项操作 / UniFFI 句柄导出）与两个行为不同的 MockProvider 已落地，Rust 单元测试 12 个全绿（含同一套契约测试对两个实现各跑一遍），CI 新增 Rust 测试步骤且 Android 构建与双 ABI 检查未受影响。<br>此前：2026-11-28（**T-006 最终一致性校正完成**：`t_cuid`/`t_appname` 字段来源更正（索引 38/39 曾写反）、`i()` 已确认进入最终请求、`sf_zid` 七分支与 62 位常量已闭环、验证码 WebView 与坚果云 R27 统一口径并新增「A 密码路径同样存在 50052 挑战分支」；三路径档位不变（A 可行 / B 需攻关 / C 可行）；T-005 历史 No-Go 未改写、MVP 未锁定、未启动阶段 2。<br>此前：2026-11-28（**T-006 补充收口完成**：`libbaiduprotect_sec.so` 已闭环、短信发码已取证但 **B 路径降级为「需攻关」**、扫码 `hostDeviceId` 已闭环为「官方不生成」、`cuid` 官方算法已定位；百度整体仍判「原生登录可行」但成立路径收窄为 A/C；T-005 历史 No-Go 未改写、MVP 未锁定。<br>此前：2026-11-28（T-006 完成：百度改判「原生登录可行（静态可行，动态未验证）」，硬准入数量 1 → 2；T-005 的历史 No-Go 结论未改写、MVP 未锁定；此前 T-002c / T-002d / T-005 完成、T-002e 第 3 轮已归档）
+- 最后更新：2026-12-03（**T-202 完成**：坚果云 Android 端到端切片落地 —— Compose 登录页 / 目录页（含分页、刷新、返回上级）/ SAF 下载链路 / ViewModel 会话管理；`build` run `47004358803` 33 条仪器测试全绿，`quality-gate` run `47006206287` 两 job 全绿。**仍未登录真实账号、未发出任何真实坚果云请求**。<br>此前：2026-11-30（**T-201b 完成**：生产 HTTP 传输层（ureq 3.5.2，ADR-006 已批准）已接入 `send_file` / `download_to`，仅 HTTPS、证书校验恒定开启、不跟随重定向、不使用环境代理、六段超时全配置、元数据体 8 MiB / 错误体 8 KiB 上限；回环 HTTPS 测试覆盖任务书第十项十点；Rust 172 条测试与 25 条仪器测试在 CI 全绿，CRAP 333 个函数 0 超标。**仍未发出任何真实坚果云请求**。<br>此前：2026-11-29（**T-201b 阶段三 / 四完成**：HTTP 传输层已改为流式接口（`send_file` / `download_to`），上传不再整文件进内存；坚果云已注册进 `provider_ids()` 与 `NetdiskClient::new`，构造与枚举不触网；生产 ureq 传输层仍待 ADR-006 批准，当前以 `UnavailableTransport` 占位并在登录时明确返回 `Network`。<br>此前：2026-11-29（**MVP 正式锁定**：T-005R 的 Go 判定获用户批准，MVP 锁定坚果云（第一家）+ 百度网盘（第二家），`docs/SCOPE.md` §4.1 已落定；百度登录路径按 A/B/C 分档校正——A 尚不具备完整独立实现条件、B 仍需攻关、C 为优先实现路径；新增 **T-201b 坚果云生产 HTTP 传输层**任务卡，ADR-006 提案待批准，未新增任何 HTTP 客户端依赖。<br>此前：2026-11-28（**T-003 / T-103 完成**：仪器测试在 CI 真实跑通 —— `build` run 46150707856 于 API 36 模拟器上 22 条用例全绿（T-003 十项 + T-103 十二项），APK 产物已下载核验；期间记录 android-37 镜像 RegionSampling 崩溃与三条测试自身缺陷的修复。<br>此前：2026-11-28（**T-101 / T-102 完成**：统一 Provider 接口（模型 / 认证输入 / 不透明会话 / 十类统一错误 / 九项操作 / UniFFI 句柄导出）与两个行为不同的 MockProvider 已落地，Rust 单元测试 12 个全绿（含同一套契约测试对两个实现各跑一遍），CI 新增 Rust 测试步骤且 Android 构建与双 ABI 检查未受影响。<br>此前：2026-11-28（**T-006 最终一致性校正完成**：`t_cuid`/`t_appname` 字段来源更正（索引 38/39 曾写反）、`i()` 已确认进入最终请求、`sf_zid` 七分支与 62 位常量已闭环、验证码 WebView 与坚果云 R27 统一口径并新增「A 密码路径同样存在 50052 挑战分支」；三路径档位不变（A 可行 / B 需攻关 / C 可行）；T-005 历史 No-Go 未改写、MVP 未锁定、未启动阶段 2。<br>此前：2026-11-28（**T-006 补充收口完成**：`libbaiduprotect_sec.so` 已闭环、短信发码已取证但 **B 路径降级为「需攻关」**、扫码 `hostDeviceId` 已闭环为「官方不生成」、`cuid` 官方算法已定位；百度整体仍判「原生登录可行」但成立路径收窄为 A/C；T-005 历史 No-Go 未改写、MVP 未锁定。<br>此前：2026-11-28（T-006 完成：百度改判「原生登录可行（静态可行，动态未验证）」，硬准入数量 1 → 2；T-005 的历史 No-Go 结论未改写、MVP 未锁定；此前 T-002c / T-002d / T-005 完成、T-002e 第 3 轮已归档）
 - 一个任务一节
 
 ## 编号索引
@@ -24,6 +24,7 @@
 | T-104 | CRAP ≤6 与 lint / typecheck / test 门禁接入 | 1 | **已完成** |
 | T-201 | 坚果云原生登录与文件操作离线实现 | 2 | **离线实现完成，未注册进 Provider 列表** |
 | T-201b | 坚果云生产 HTTP 传输层（ADR-006 + 流式传输 + 注册 Provider） | 2 | **已完成**（四阶段全部落地：ADR 已批准、ureq 传输层已接入、流式已完成、Provider 已注册） |
+| T-202 | 坚果云 Android 端到端功能切片（登录 / 目录浏览 / 下载） | 2 | **已完成**（登录页 + 目录页 + SAF 下载 + 会话管理全部落地，33 条仪器测试在 CI 全绿） |
 
 **编号规则**
 
@@ -1993,6 +1994,85 @@ query 带 `sndId` / `sndMagic` / `path` / `list=true` / 可选 `etag` / 可选 `
 
 
 ---
+## T-202（阶段2）：坚果云 Android 端到端功能切片（登录 / 目录浏览 / 下载）
+
+- 状态：**已完成**（2026-12-03，全部验收项由 CI 实测）
+- 阶段：2
+- 依赖：T-201b
+- 目标：把项目从「Rust 后端已接入 HTTP、Android 只有静态首页」推进到「用户可以在手机上实际操作坚果云」。
+  必须交付完整操作链：打开 App → 输入账号密码 → 主动登录 → 查看根目录 → 进入子目录 → 选择文件 → 下载到手机。
+  只做坚果云，不提前接入百度网盘。
+
+### 交付内容
+
+| 模块 | 文件 | 说明 |
+|---|---|---|
+| 状态机 | `app/src/main/kotlin/com/netdiskhub/app/ui/AppController.kt`（313 行） | 登录 / 列目录 / 翻页 / 进入 / 返回上级 / 刷新 / 下载 / 退出 / 关闭；所有网关调用在单线程 worker 上执行；会话句柄只在内部持有 |
+| ViewModel | `app/src/main/kotlin/com/netdiskhub/app/ui/AppViewModel.kt`（70 行） | 用 `State<AppUiState>` 暴露状态；`onCleared` 里释放 controller 与线程池；`Factory` 建单线程 executor 与缓存目录 |
+| 界面 | `app/src/main/kotlin/com/netdiskhub/app/ui/NetdiskHubApp.kt`（244 行） | 登录页 + 目录页 + 提示条；无网络调用、无协议细节 |
+| 纯展示逻辑 | `ui/EntryDisplay.kt` / `ui/ByteSize.kt` / `ui/DirectoryTrail.kt` / `ui/LoginValidation.kt` / `ui/AppUiState.kt` | 从 Compose 文件里拆出来，可被宿主机单测完整覆盖 |
+| 网关接缝 | `usecase/ProviderGateway.kt` + `usecase/UseCaseProviderGateway.kt` | 让 ViewModel 不依赖 cdylib；只暴露 `providers` / `openSession` / `closeSession` / `listFiles` / `download` 五个操作 |
+| SAF 下载 | `ui/SaveTarget.kt` + `ui/AndroidSaveTarget.kt` + `MainActivity.kt`（56 行） | `ACTION_CREATE_DOCUMENT` 选位置 → 下载到私有缓存临时文件 → 复制到 SAF Uri → 清理临时文件 |
+
+### 架构约束的落实方式
+
+- **UI 不直接调用 UniFFI**：`NetdiskHubApp` 只接收 `AppViewModel` 与一个 `onRequestSave` 回调，没有任何 `NetdiskClient` / `Session` 引用。
+- **ViewModel 不含坚果云协议细节**：`AppController` 只认 `ProviderGateway` 接口，坚果云的签名、请求头、`sndId` / `sndMagic` 全在 Rust 侧。
+- **Kotlin 不拼远程路径**：进入目录直接用 `RemoteEntry.path`（来源是 `RemoteFile.path.value`），`DirectoryTrail` 只保存路径栈。
+- **阻塞调用不在主线程**：`ProviderUseCases.guarded` 自带 `requireBackgroundThread`；`AppController.submit` 是唯一后台入口。
+- **重组不触网**：状态由 `mutableStateOf` 承载，Composable 只读状态、只发事件；只有 `login()` 会发起真实请求。
+
+### 安全边界
+
+- 凭据只在内存中传递，登录尝试结束（成功或失败）后密码输入状态立即清空。
+- 不写 SharedPreferences、不写普通文件、不打日志；`SessionHandle.toString()` 只输出句柄 id 与 providerId。
+- 不使用 OAuth / WebView / Cookie 提取 / 手动 token 导入。
+- 收到 `HUMAN_VERIFICATION_REQUIRED` 时如实提示并终止，不自动绕过。
+- 测试全部走 `mock-alpha`（虚构账号 `alpha@example.test`），CI 不发送任何真实坚果云请求。
+
+### 测试
+
+| 类型 | 文件 | 条数 |
+|---|---|---|
+| JVM 单测 | `app/src/test/kotlin/com/netdiskhub/app/ui/AppControllerTest.kt` | 20 |
+| JVM 单测 | `ui/LoginValidationTest.kt` / `ui/MessageForTest.kt` / `ui/DirectoryTrailTest.kt` / `ui/ByteSizeTest.kt` / `ui/EntryLabelTest.kt` | 4 / 4 / 4 / 3 / 5 |
+| 仪器测试 | `app/src/androidTest/kotlin/com/netdiskhub/app/AppControllerIntegrationTest.kt` | 8 |
+
+仪器测试走真实 Rust Mock Provider（`mock-alpha`），证明的是「界面事件能一路走到 Rust 并带回目录与文件、下载能落盘」，不是坚果云服务端行为。
+
+### 门禁脚本调整
+
+| 脚本 | 改动 |
+|---|---|
+| `scripts/verify-jvm-tests.py` | `MIN_TESTS` 63 → **72**；`REQUIRED_CASES` 追加 5 条 `EntryLabelTest` 用例名 |
+| `scripts/verify-android-test-results.py` | `EXPECTED_MIN` 25 → **33**；新增 `T202` 八条用例名并纳入 `missing` 判定 |
+| `.github/workflows/quality-gate.yml` | Gate 4 追加 `--exclude com.netdiskhub.app.ui.NetdiskHubAppKt`，注释写明理由：`@Composable` 声明式 UI 树在宿主机没有调用者、覆盖率恒 0，Compose 编译器展开本身会抬高圈复杂度；取值 / 分支 / 格式化逻辑已全部移到可测文件 |
+
+### CI 实测
+
+| Workflow | Run ID | 关键实测 |
+|---|---|---|
+| `test` | `47004358899` | success |
+| `build` | `47004358803` | `BUILD SUCCESSFUL in 3m`；仪器测试 `tests=33 failures=0 errors=0 skipped=0`，日志原文「OK: 33 条用例全部通过，T-003 十项、T-103 十二项与 T-202 八项均在真实设备上执行」；artifact `app-debug-apk` id `15672595291`、`13213798 B`、digest `sha256:956166499a975bba16f2c798a3d3289bbf66fbd9458a9f00b3159a5d3d4ed4c4` |
+| `quality-gate`（手动 dispatch） | `47006206287` | rust quality success、android quality success（含 `lint` / `typecheck` / `test` / 两侧 CRAP） |
+
+### 期间修复的真实缺陷
+
+| 缺陷 | 表现 | 修法 |
+|---|---|---|
+| ViewModel 获取方式 | `by viewModels()` 依赖 `activity-ktx`，而工程只声明了 `activity-compose` | 改用 `ViewModelProvider(this, factory)[AppViewModel::class.java]`，不新增依赖 |
+| 仪器用例分页假设错误 | `loginListsTheRootDirectoryAndKeepsTheSession` 与 `downloadCopiesTheRemoteFileIntoTheSaveTarget` 失败：Alpha 根目录 4 项、默认页长 2，`readme.md` 在第二页 | 新增 `loadAllPages()` 辅助，翻到底再断言（commit `7a2cbfa`） |
+
+### 仍然没有做的事
+
+- 没有登录真实坚果云账号，没有发出任何真实请求。
+- 没有实现验证码 / 二次验证交互；收到 `HUMAN_VERIFICATION_REQUIRED` 只提示不绕过。
+- 没有实现上传、删除、重命名、新建文件夹的界面（Provider 层已具备，UI 只开放登录 / 列目录 / 下载）。
+- 没有实现记住密码、自动登录、跨进程恢复会话。
+- 没有做下拉刷新手势（用明确的「刷新」按钮）。
+- 服务端是否接受本项目构造的登录与文件请求**未验证**。
+
+---
 ## 阶段 0：控制面与接口侦察
 
 - T-001 建立项目控制面与接口盘点（进行中）
@@ -2021,7 +2101,7 @@ query 带 `sndId` / `sndMagic` / `path` / `list=true` / 可选 `etag` / 可选 `
 
 - **T-201 首个网盘登录（原生协议）（离线实现完成：登录 + 九项文件操作已按官方协议在 Rust Adapter 落地，104 个 Rust 单测全绿；**未联网、未注册进 provider_ids()**）**
 - **T-201b 坚果云生产 HTTP 传输层（已完成：ADR-006 已批准，ureq 3.5.2 传输层接入 execute / send_file / download_to，流式上传下载与 Provider 注册全部落地，172 条 Rust 测试 + 25 条仪器测试在 CI 全绿）**
-- T-202 列目录 / 下载
+- **T-202 登录 / 列目录 / 下载端到端切片（已完成：Compose 登录页与目录页、AppController 状态机、SAF 下载链路全部落地，33 条仪器测试在 CI 全绿；仍未登录真实账号）**
 - T-203 上传（含分片）
 - T-204 删除 / 重命名 / 新建文件夹
 - T-205 变异测试 ≥90%
