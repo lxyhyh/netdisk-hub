@@ -72,8 +72,29 @@ class AppControllerIntegrationTest {
         assertNull(state.loginError)
         assertTrue("登录后密码必须立刻清空", state.password.isEmpty())
         assertEquals(ROOT_PATH, state.currentPath)
+        assertTrue("第一页就该有内容", state.entries.isNotEmpty())
         assertTrue(state.entries.any { it.name == "documents" && it.isDirectory })
-        assertTrue(state.entries.any { it.name == "readme.md" && !it.isDirectory })
+
+        // readme.md 在 Alpha 的第二页，翻完才有。
+        loadAllPages(controller)
+        assertTrue(controller.state().entries.any { it.name == "readme.md" && !it.isDirectory })
+    }
+
+    /**
+     * 把当前目录翻到底。
+     *
+     * Mock Alpha 的默认页长是 2，而根目录有 4 项，所以"登录后第一页就能看到
+     * 全部文件"这个假设是错的：要看 readme.md 必须先翻页。
+     */
+    private fun loadAllPages(controller: AppController) {
+        var guard = 0
+        while (controller.state().hasMore) {
+            val before = controller.state().entries.size
+            controller.loadMore()
+            awaitUntil(controller, "分页加载") { !it.loadingMore && it.entries.size > before }
+            guard += 1
+            check(guard <= 10) { "分页没有收敛：翻页 10 次仍有 hasMore" }
+        }
     }
 
     @Test
@@ -109,6 +130,7 @@ class AppControllerIntegrationTest {
     @Test
     fun downloadCopiesTheRemoteFileIntoTheSaveTarget() = withController { controller ->
         login(controller)
+        loadAllPages(controller)
         val file = controller.state().entries.first { it.name == "readme.md" }
         val sink = BufferTarget()
         controller.download(file, sink)
