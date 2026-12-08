@@ -41,14 +41,15 @@ private fun successFrom(raw: String): CaptchaResult =
 
 /** ticket 与 randstr 缺一不可，缺了就是格式错误，不放行任何登录。 */
 private fun confirmed(ticket: String?, token: String?): CaptchaResult {
-    if (ticket.isNullOrEmpty()) {
+    val complete = usable(ticket) && usable(token)
+    if (!complete) {
         return CaptchaResult.Failed(MALFORMED)
     }
-    if (token.isNullOrEmpty()) {
-        return CaptchaResult.Failed(MALFORMED)
-    }
-    return CaptchaResult.Success(ticket, token)
+    return CaptchaResult.Success(ticket.orEmpty(), token.orEmpty())
 }
+
+/** 单字段的可用性判定：没有分支，复杂度固定为 1。 */
+private fun usable(value: String?): Boolean = !value.isNullOrEmpty()
 
 /** 其它 ret：优先用 H5 给的 errorMessage，没有就给通用加载失败提示。 */
 private fun failureFrom(raw: String): CaptchaResult =
