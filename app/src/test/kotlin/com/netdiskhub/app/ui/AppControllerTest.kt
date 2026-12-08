@@ -14,7 +14,9 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * 登录 / 浏览 / 下载的状态机行为。
@@ -73,16 +75,46 @@ class AppControllerTest {
         assertTrue(gateway.calls.isEmpty(), gateway.calls.toString())
     }
 
+    /**
+     * 重复点击只发一次登录。
+     *
+     * 用闩把第一次登录卡在后台线程里，再补两次点击，这样断言不依赖线程调度速度；
+     * 早期版本直接 login() 后立刻读 loginInProgress，在慢机器上会因为后台线程已经跑完而假失败。
+     */
     @Test
-    fun repeatedClicksWhileLoggingInAreIgnored() = withController { controller, gateway ->
-        controller.onAccountChanged("me@example.test")
-        controller.onPasswordChanged("secret")
-        controller.login()
-        assertTrue(controller.state().loginInProgress)
-        controller.login()
-        controller.login()
-        controller.awaitIdle()
-        assertEquals(1, gateway.calls.count { it == "openSession" }, gateway.calls.toString())
+    fun repeatedClicksWhileLoggingInAreIgnored() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val gateway = object : FakeGateway() {
+            override fun openSession(
+                providerId: String,
+                auth: com.netdiskhub.core.AuthInput,
+            ): UseCaseResult<SessionHandle> {
+                entered.countDown()
+                release.await(10, TimeUnit.SECONDS)
+                return super.openSession(providerId, auth)
+            }
+        }
+        val workers = Executors.newSingleThreadExecutor()
+        val temp = File(System.getProperty("java.io.tmpdir"), "netdiskhub-ui-test-" + System.nanoTime())
+        temp.mkdirs()
+        val controller = AppController(gateway, workers, temp)
+        try {
+            controller.onAccountChanged("me@example.test")
+            controller.onPasswordChanged("secret")
+            controller.login()
+            assertTrue(entered.await(10, TimeUnit.SECONDS), "首次登录没有进入后台线程")
+            assertTrue(controller.state().loginInProgress)
+            controller.login()
+            controller.login()
+            release.countDown()
+            controller.awaitIdle()
+            assertEquals(1, gateway.calls.count { it == "openSession" }, gateway.calls.toString())
+        } finally {
+            release.countDown()
+            controller.close()
+            workers.shutdown()
+        }
     }
 
     @Test
