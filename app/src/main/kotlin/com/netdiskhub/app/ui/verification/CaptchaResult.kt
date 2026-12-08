@@ -27,24 +27,27 @@ sealed interface CaptchaResult {
  * 3. 解析失败必须能被测到，这里任何异常都收敛成 [CaptchaResult.Failed]。
  */
 fun parseCaptchaResult(raw: String): CaptchaResult {
-    val ret = intField(raw, RET_KEY)
-    if (ret == null) {
-        return CaptchaResult.Failed(MALFORMED)
-    }
+    val ret = intField(raw, RET_KEY) ?: return CaptchaResult.Failed(MALFORMED)
     return when (ret) {
-        RET_OK -> {
-            val ticket = stringField(raw, TICKET_KEY)
-            val token = stringField(raw, RANDSTR_KEY)
-            if (ticket.isNullOrEmpty() || token.isNullOrEmpty()) {
-                CaptchaResult.Failed(MALFORMED)
-            } else {
-                CaptchaResult.Success(ticket, token)
-            }
-        }
+        RET_OK -> successFrom(raw)
         RET_CANCELLED -> CaptchaResult.Cancelled(CANCELLED)
-        else -> CaptchaResult.Failed(stringField(raw, MESSAGE_KEY) ?: LOAD_FAILED)
+        else -> failureFrom(raw)
     }
 }
+
+/** ret == 0：ticket 与 randstr 缺一不可，缺了就是格式错误，不放行任何登录。 */
+private fun successFrom(raw: String): CaptchaResult {
+    val ticket = stringField(raw, TICKET_KEY)
+    val token = stringField(raw, RANDSTR_KEY)
+    if (ticket.isNullOrEmpty() || token.isNullOrEmpty()) {
+        return CaptchaResult.Failed(MALFORMED)
+    }
+    return CaptchaResult.Success(ticket, token)
+}
+
+/** 其它 ret：优先用 H5 给的 errorMessage，没有就给通用加载失败提示。 */
+private fun failureFrom(raw: String): CaptchaResult =
+    CaptchaResult.Failed(stringField(raw, MESSAGE_KEY) ?: LOAD_FAILED)
 
 /** 按官方 TencentCaptchaView 的写法取 ret：缺失或非数字都算解析失败。 */
 private fun intField(raw: String, key: String): Int? =
@@ -68,14 +71,24 @@ private fun valueStart(raw: String, key: String): Int? {
 
 private fun numberAfter(raw: String, key: String): String? {
     val start = valueStart(raw, key) ?: return null
-    var end = start
-    if (end < raw.length && (raw[end] == '-' || raw[end] == '+')) {
-        end += 1
+    val end = digitsEnd(raw, skipSign(raw, start))
+    return if (end > start) raw.substring(start, end) else null
+}
+
+/** 数字可以带正负号；跳过符号后才是数字本身。 */
+private fun skipSign(raw: String, start: Int): Int {
+    if (start >= raw.length) {
+        return start
     }
+    return if (raw[start] == '-' || raw[start] == '+') start + 1 else start
+}
+
+private fun digitsEnd(raw: String, from: Int): Int {
+    var end = from
     while (end < raw.length && raw[end].isDigit()) {
         end += 1
     }
-    return if (end > start) raw.substring(start, end) else null
+    return end
 }
 
 /** 只处理不需要转义的字面量；H5 回传的 ticket 与 randstr 都是 base64 安全字符集。 */

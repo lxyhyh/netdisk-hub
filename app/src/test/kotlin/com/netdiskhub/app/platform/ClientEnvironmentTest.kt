@@ -81,4 +81,46 @@ class ClientEnvironmentTest {
         assertEquals("Zmlyc3Q=", name)
         assertEquals(1, calls)
     }
+
+    @Test
+    fun rawPlatformFieldsAreCopiedIntoTheSnapshot() {
+        // 这条覆盖 snapshotOf 里那段「Build 字段 -> 快照」的组装：
+        // 真实 Build 只能在设备上读，取值本身由仪器测试断言，这里只验组装。
+        val snapshot = platformSnapshot(
+            osRelease = "14",
+            sdkInt = 34,
+            deviceModel = "Pixel 8",
+            deviceManufacturer = "Google",
+            deviceBrand = "google",
+            localeLanguage = "zh",
+            localeCountry = "CN",
+            timeZone = "Asia/Shanghai",
+        )
+        assertEquals(this.snapshot(), snapshot)
+    }
+
+    @Test
+    fun nullPlatformFieldsBecomeEmptyStringsNotPlaceholders() {
+        val snapshot = platformSnapshot(
+            osRelease = null,
+            sdkInt = 0,
+            deviceModel = null,
+            deviceManufacturer = null,
+            deviceBrand = null,
+            localeLanguage = null,
+            localeCountry = null,
+            timeZone = null,
+        )
+        assertEquals("", snapshot.osRelease)
+        assertEquals("", snapshot.deviceModel)
+        assertEquals("", snapshot.localeLanguage)
+        assertEquals("", snapshot.timeZone)
+        assertEquals(0, snapshot.sdkInt)
+    }
+
+    @Test
+    fun textOfKeepsValuesUntouched() {
+        assertEquals("Pixel 8", textOf("Pixel 8"))
+        assertEquals("", textOf(null))
+    }
 }

@@ -47,6 +47,35 @@ fun clientEnvOf(snapshot: PlatformSnapshot, machineName: String): ClientEnv = Cl
 internal fun resolveMachineName(stored: String?, generate: () -> String): String =
     if (stored != null && stored.isNotBlank()) stored else generate()
 
+/** 平台字段统一转成非空字符串：null 就留空，由 Rust 侧 ClientEnv::validate 报错。 */
+internal fun textOf(value: String?): String = value.orEmpty()
+
+/**
+ * 把原始平台字段组装成快照。纯函数，宿主机 JVM 可直接测。
+ *
+ * 不在这里兜底：空值原样保留，缺失必须由 Rust 侧拒绝，
+ * 否则 android / unknown 之类的占位值会静默进入生产请求。
+ */
+internal fun platformSnapshot(
+    osRelease: String?,
+    sdkInt: Int,
+    deviceModel: String?,
+    deviceManufacturer: String?,
+    deviceBrand: String?,
+    localeLanguage: String?,
+    localeCountry: String?,
+    timeZone: String?,
+): PlatformSnapshot = PlatformSnapshot(
+    osRelease = textOf(osRelease),
+    sdkInt = sdkInt,
+    deviceModel = textOf(deviceModel),
+    deviceManufacturer = textOf(deviceManufacturer),
+    deviceBrand = textOf(deviceBrand),
+    localeLanguage = textOf(localeLanguage),
+    localeCountry = textOf(localeCountry),
+    timeZone = textOf(timeZone),
+)
+
 /**
  * Android 侧的真实运行环境读取与安装级标识持久化。
  *
@@ -64,16 +93,21 @@ object AndroidClientEnvironment {
     /** 读真实环境并补齐 machine_name。只在设备上调用，宿主机测试用 [clientEnvOf]。 */
     fun load(context: Context): ClientEnv = clientEnvOf(snapshotOf(), machineNameOf(context))
 
-    fun snapshotOf(): PlatformSnapshot = PlatformSnapshot(
-        osRelease = Build.VERSION.RELEASE.orEmpty(),
-        sdkInt = Build.VERSION.SDK_INT,
-        deviceModel = Build.MODEL.orEmpty(),
-        deviceManufacturer = Build.MANUFACTURER.orEmpty(),
-        deviceBrand = Build.BRAND.orEmpty(),
-        localeLanguage = Locale.getDefault().language.orEmpty(),
-        localeCountry = Locale.getDefault().country.orEmpty(),
-        timeZone = TimeZone.getDefault().id.orEmpty(),
-    )
+    /** 读真实 Build / Locale / TimeZone，组装成快照。只在设备上调用。 */
+    fun snapshotOf(): PlatformSnapshot {
+        val locale = Locale.getDefault()
+        val zone = TimeZone.getDefault()
+        return platformSnapshot(
+            osRelease = Build.VERSION.RELEASE,
+            sdkInt = Build.VERSION.SDK_INT,
+            deviceModel = Build.MODEL,
+            deviceManufacturer = Build.MANUFACTURER,
+            deviceBrand = Build.BRAND,
+            localeLanguage = locale.language,
+            localeCountry = locale.country,
+            timeZone = zone.id,
+        )
+    }
 
     /**
      * 安装级标识。首次调用生成 UUID 并按官方算法编码，之后一直复用同一个值。

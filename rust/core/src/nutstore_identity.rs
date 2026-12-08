@@ -20,6 +20,9 @@ use crate::error::NetdiskError;
 /// UUID 的规范文本长度：8-4-4-4-12，含 4 个连字符，共 36 字符。
 const UUID_TEXT_LEN: usize = 36;
 
+/// UUID 的十六进制位总数：32 个（4 个连字符不算）。
+const NIBBLE_COUNT: usize = 32;
+
 /// 把 UUID 文本按官方客户端的算法转成 machine_name。
 ///
 /// 接受 `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx` 形式（大小写不限）。
@@ -44,28 +47,59 @@ fn uuid_bytes(uuid: &str) -> Result<[u8; 16], NetdiskError> {
         return Err(invalid(trimmed));
     }
     let mut bytes = [0u8; 16];
-    let mut nibble_index = 0usize;
-    for (position, character) in trimmed.chars().enumerate() {
-        // 连字符只出现在固定位置：8 / 13 / 18 / 23。
-        if matches!(position, 8 | 13 | 18 | 23) {
-            if character != '-' {
-                return Err(invalid(trimmed));
-            }
-            continue;
-        }
-        let value = character.to_digit(16).ok_or_else(|| invalid(trimmed))?;
-        let slot = nibble_index / 2;
-        if nibble_index.is_multiple_of(2) {
-            bytes[slot] = (value as u8) << 4;
-        } else {
-            bytes[slot] |= value as u8;
-        }
-        nibble_index += 1;
-    }
-    if nibble_index != 32 {
+    let filled = fill_nibbles(trimmed, &mut bytes)?;
+    if filled != NIBBLE_COUNT {
         return Err(invalid(trimmed));
     }
     Ok(bytes)
+}
+
+/// 逐字符写入十六进制位，返回写入了多少位。
+fn fill_nibbles(text: &str, bytes: &mut [u8; 16]) -> Result<usize, NetdiskError> {
+    let mut filled = 0usize;
+    for (position, character) in text.chars().enumerate() {
+        filled = absorb(position, character, bytes, filled, text)?;
+    }
+    Ok(filled)
+}
+
+/// 处理一个字符：连字符位置只允许连字符，其它位置必须是十六进制位。
+fn absorb(
+    position: usize,
+    character: char,
+    bytes: &mut [u8; 16],
+    filled: usize,
+    source: &str,
+) -> Result<usize, NetdiskError> {
+    if is_dash_position(position) {
+        require_dash(character, source)?;
+        return Ok(filled);
+    }
+    let value = character.to_digit(16).ok_or_else(|| invalid(source))?;
+    put_nibble(bytes, filled, value as u8);
+    Ok(filled + 1)
+}
+
+/// 连字符只出现在固定位置：8 / 13 / 18 / 23。
+fn is_dash_position(position: usize) -> bool {
+    matches!(position, 8 | 13 | 18 | 23)
+}
+
+fn require_dash(character: char, trimmed: &str) -> Result<(), NetdiskError> {
+    if character == '-' {
+        return Ok(());
+    }
+    Err(invalid(trimmed))
+}
+
+/// 把第 index 个十六进制位写进字节数组：偶数位在高 4 bit，奇数位在低 4 bit。
+fn put_nibble(bytes: &mut [u8; 16], index: usize, value: u8) {
+    let slot = index / 2;
+    if index.is_multiple_of(2) {
+        bytes[slot] = value << 4;
+    } else {
+        bytes[slot] |= value;
+    }
 }
 
 /// 统一的参数错误；**不回显**传入的原文，避免把设备标识写进日志。

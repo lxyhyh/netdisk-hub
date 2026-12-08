@@ -126,7 +126,7 @@ def main() -> int:
         rc = 1
 
     if rc == 0:
-        print("OK: %d 条用例全部通过，T-003 十项、T-103 十二项与 T-202 八项均在真实设备上执行" % tests)
+        print("OK: %d 条用例全部通过，T-003 十项、T-103 十二项、T-202 八项与 T-206 八项均在真实设备上执行" % tests)
     return rc
 
 

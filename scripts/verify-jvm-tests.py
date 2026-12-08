@@ -18,7 +18,7 @@ import os
 import sys
 import xml.etree.ElementTree as ET
 
-MIN_TESTS = 92
+MIN_TESTS = 95
 
 RESULT_DIR = "app/build/test-results/testDebugUnitTest"
 HTML_DIR = "app/build/reports/tests/testDebugUnitTest"
@@ -33,6 +33,8 @@ REQUIRED_CASES = [
     "failureCarriesTheServerMessage",
     "everyFieldIsCarriedOver",
     "machineNameIsNotRegeneratedDuringAssembly",
+    "rawPlatformFieldsAreCopiedIntoTheSnapshot",
+    "nullPlatformFieldsBecomeEmptyStringsNotPlaceholders",
     "humanVerificationOpensTheChallengePanelWithoutBypass",
     "challengeResultResumesTheSameLogin",
     "dismissingTheChallengeDoesNotRetryTheLogin",

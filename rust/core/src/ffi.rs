@@ -53,9 +53,14 @@ pub fn provider_info(provider_id: String) -> Result<ProviderInfo, NetdiskError> 
         "mock-alpha" => Ok(MockAlpha::new().info()),
         "mock-beta" => Ok(MockBeta::new().info()),
         crate::nutstore_backend::PROVIDER_ID => Ok(crate::nutstore_backend::provider_info()),
-        other => Err(NetdiskError::NotFound {
-            path: format!("未知的 Provider：{other}"),
-        }),
+        other => Err(unknown_provider(other)),
+    }
+}
+
+/// 未知 Provider 的统一错误。多个入口共用，避免各处重复拼同一句文案。
+fn unknown_provider(provider_id: &str) -> NetdiskError {
+    NetdiskError::NotFound {
+        path: format!("未知的 Provider：{provider_id}"),
     }
 }
 
@@ -69,9 +74,7 @@ pub fn client_fingerprint(
     env: ClientEnv,
 ) -> Result<crate::model::ClientFingerprint, NetdiskError> {
     if provider_id != crate::nutstore_backend::PROVIDER_ID {
-        return Err(NetdiskError::NotFound {
-            path: format!("未知的 Provider：{provider_id}"),
-        });
+        return Err(unknown_provider(&provider_id));
     }
     let profile = resolve_profile(Some(&env))?;
     Ok(crate::model::ClientFingerprint {
@@ -108,6 +111,19 @@ fn nutstore_transport() -> Arc<dyn HttpTransport> {
 fn nutstore_backend(env: Option<&ClientEnv>) -> Result<NutstoreBackend, NetdiskError> {
     let profile = resolve_profile(env)?;
     Ok(NutstoreBackend::new(nutstore_transport(), profile))
+}
+
+/// 按 id 选出 Provider 实现。Mock 忽略环境，坚果云必须拿到真实环境。
+fn backend_of(
+    provider_id: &str,
+    env: Option<&ClientEnv>,
+) -> Result<Arc<dyn ProviderBackend>, NetdiskError> {
+    match provider_id {
+        "mock-alpha" => Ok(Arc::new(MockAlpha::new())),
+        "mock-beta" => Ok(Arc::new(MockBeta::new())),
+        crate::nutstore_backend::PROVIDER_ID => Ok(Arc::new(nutstore_backend(env)?)),
+        other => Err(unknown_provider(other)),
+    }
 }
 
 /// 把调用方给的环境转成坚果云官方画像。
@@ -156,17 +172,9 @@ impl NetdiskClient {
     /// 坚果云必须拿到，否则报 `InvalidArgument`，不会退回任何占位值。
     #[uniffi::constructor]
     pub fn new(provider_id: String, env: Option<ClientEnv>) -> Result<Arc<Self>, NetdiskError> {
-        let backend: Arc<dyn ProviderBackend> = match provider_id.as_str() {
-            "mock-alpha" => Arc::new(MockAlpha::new()),
-            "mock-beta" => Arc::new(MockBeta::new()),
-            crate::nutstore_backend::PROVIDER_ID => Arc::new(nutstore_backend(env.as_ref())?),
-            other => {
-                return Err(NetdiskError::NotFound {
-                    path: format!("未知的 Provider：{other}"),
-                });
-            }
-        };
-        Ok(Arc::new(Self { backend }))
+        Ok(Arc::new(Self {
+            backend: backend_of(&provider_id, env.as_ref())?,
+        }))
     }
 
     /// 自描述信息。
@@ -326,6 +334,26 @@ mod tests {
     }
 
     #[test]
+    fn mock_beta_client_is_created_without_any_environment() {
+        // 与 mock-alpha 对称：Mock 不需要设备环境，也必须能创建。
+        let client =
+            NetdiskClient::new("mock-beta".to_string(), None).expect("mock-beta 必须能创建");
+        assert_eq!(client.info().id, "mock-beta");
+    }
+
+    #[test]
+    fn nutstore_client_requires_an_environment() {
+        let error = match NetdiskClient::new("nutstore".to_string(), None) {
+            Ok(_) => panic!("没有运行环境时不得创建坚果云客户端"),
+            Err(error) => error,
+        };
+        assert!(
+            matches!(error, NetdiskError::InvalidArgument { .. }),
+            "实际 {error:?}"
+        );
+    }
+
+    #[test]
     fn unknown_provider_is_rejected() {
         match NetdiskClient::new("no-such-provider".to_string(), None) {
             Ok(_) => panic!("未知 Provider 必须失败"),
@@ -381,6 +409,52 @@ mod tests {
         let error = client_fingerprint("mock-alpha".to_string(), test_env())
             .expect_err("Mock 没有客户端画像");
         assert!(matches!(error, NetdiskError::NotFound { .. }));
+    }
+
+    #[test]
+    fn provider_info_describes_each_registered_provider() {
+        let alpha = provider_info("mock-alpha".to_string()).expect("mock-alpha 已注册");
+        assert_eq!(alpha.id, "mock-alpha");
+        assert_eq!(alpha.display_name, "Mock Alpha");
+        assert_eq!(
+            alpha.auth_methods,
+            vec!["password", "sms_code", "scan_code"]
+        );
+        assert!(alpha.supports_cursor);
+
+        let beta = provider_info("mock-beta".to_string()).expect("mock-beta 已注册");
+        assert_eq!(beta.id, "mock-beta");
+        assert_eq!(beta.display_name, "Mock Beta");
+        assert_eq!(beta.auth_methods, vec!["password", "sms_code"]);
+        assert!(beta.supports_cursor);
+    }
+
+    #[test]
+    fn provider_info_describes_nutstore_without_an_environment() {
+        // 枚举 Provider 不该要求先备齐设备环境：环境只有真发请求时才需要。
+        let nutstore = provider_info("nutstore".to_string()).expect("nutstore 已注册");
+        assert_eq!(nutstore.id, crate::nutstore_backend::PROVIDER_ID);
+        assert_eq!(nutstore.display_name, "坚果云");
+        assert_eq!(nutstore.auth_methods, vec!["password"]);
+        assert!(nutstore.supports_cursor);
+    }
+
+    #[test]
+    fn provider_info_rejects_unknown_provider() {
+        let error =
+            provider_info("mock-gamma".to_string()).expect_err("未注册的 Provider 必须拒绝");
+        assert!(
+            matches!(error, NetdiskError::NotFound { .. }),
+            "实际 {error:?}"
+        );
+    }
+
+    #[test]
+    fn every_registered_id_has_provider_info() {
+        for id in provider_ids() {
+            let info = provider_info(id.clone()).expect("provider_ids 里的每个 id 都必须能查到");
+            assert_eq!(info.id, id);
+        }
     }
 
     #[test]
