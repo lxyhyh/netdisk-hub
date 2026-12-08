@@ -35,11 +35,16 @@ fun parseCaptchaResult(raw: String): CaptchaResult {
     }
 }
 
-/** ret == 0：ticket 与 randstr 缺一不可，缺了就是格式错误，不放行任何登录。 */
-private fun successFrom(raw: String): CaptchaResult {
-    val ticket = stringField(raw, TICKET_KEY)
-    val token = stringField(raw, RANDSTR_KEY)
-    if (ticket.isNullOrEmpty() || token.isNullOrEmpty()) {
+/** ret == 0：取出两个令牌再判缺。 */
+private fun successFrom(raw: String): CaptchaResult =
+    confirmed(stringField(raw, TICKET_KEY), stringField(raw, RANDSTR_KEY))
+
+/** ticket 与 randstr 缺一不可，缺了就是格式错误，不放行任何登录。 */
+private fun confirmed(ticket: String?, token: String?): CaptchaResult {
+    if (ticket.isNullOrEmpty()) {
+        return CaptchaResult.Failed(MALFORMED)
+    }
+    if (token.isNullOrEmpty()) {
         return CaptchaResult.Failed(MALFORMED)
     }
     return CaptchaResult.Success(ticket, token)

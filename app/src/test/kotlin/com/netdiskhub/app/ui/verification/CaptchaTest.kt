@@ -82,6 +82,12 @@ class CaptchaResultTest {
     }
 
     @Test
+    fun successWithoutRandstrIsRejected() {
+        val parsed = parseCaptchaResult("""{"ret":0,"randstr":"","ticket":"t-1"}""")
+        assertTrue(parsed is CaptchaResult.Failed)
+    }
+
+    @Test
     fun missingRetIsRejected() {
         val parsed = parseCaptchaResult("""{"ticket":"t","randstr":"r"}""")
         assertTrue(parsed is CaptchaResult.Failed)
