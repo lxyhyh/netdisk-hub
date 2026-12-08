@@ -35,21 +35,20 @@ fun parseCaptchaResult(raw: String): CaptchaResult {
     }
 }
 
-/** ret == 0：取出两个令牌再判缺。 */
-private fun successFrom(raw: String): CaptchaResult =
-    confirmed(stringField(raw, TICKET_KEY), stringField(raw, RANDSTR_KEY))
-
-/** ticket 与 randstr 缺一不可，缺了就是格式错误，不放行任何登录。 */
-private fun confirmed(ticket: String?, token: String?): CaptchaResult {
-    val complete = usable(ticket) && usable(token)
-    if (!complete) {
-        return CaptchaResult.Failed(MALFORMED)
-    }
-    return CaptchaResult.Success(ticket.orEmpty(), token.orEmpty())
+/** ret == 0：两个键都必须在，缺键与空串同样视为格式错误。 */
+private fun successFrom(raw: String): CaptchaResult {
+    val ticket = stringField(raw, TICKET_KEY) ?: return CaptchaResult.Failed(MALFORMED)
+    val token = stringField(raw, RANDSTR_KEY) ?: return CaptchaResult.Failed(MALFORMED)
+    return confirmed(ticket, token)
 }
 
-/** 单字段的可用性判定：没有分支，复杂度固定为 1。 */
-private fun usable(value: String?): Boolean = !value.isNullOrEmpty()
+/** ticket 与 randstr 缺一不可，缺了就是格式错误，不放行任何登录。 */
+private fun confirmed(ticket: String, token: String): CaptchaResult =
+    if (ticket.isEmpty() || token.isEmpty()) {
+        CaptchaResult.Failed(MALFORMED)
+    } else {
+        CaptchaResult.Success(ticket, token)
+    }
 
 /** 其它 ret：优先用 H5 给的 errorMessage，没有就给通用加载失败提示。 */
 private fun failureFrom(raw: String): CaptchaResult =

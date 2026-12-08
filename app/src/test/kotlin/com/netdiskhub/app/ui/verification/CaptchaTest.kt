@@ -82,6 +82,18 @@ class CaptchaResultTest {
     }
 
     @Test
+    fun successWithoutTicketKeyIsRejected() {
+        val parsed = parseCaptchaResult("""{"ret":0,"randstr":"r-1"}""")
+        assertTrue(parsed is CaptchaResult.Failed)
+    }
+
+    @Test
+    fun successWithoutRandstrKeyIsRejected() {
+        val parsed = parseCaptchaResult("""{"ret":0,"ticket":"t-1"}""")
+        assertTrue(parsed is CaptchaResult.Failed)
+    }
+
+    @Test
     fun successWithoutRandstrIsRejected() {
         val parsed = parseCaptchaResult("""{"ret":0,"randstr":"","ticket":"t-1"}""")
         assertTrue(parsed is CaptchaResult.Failed)
