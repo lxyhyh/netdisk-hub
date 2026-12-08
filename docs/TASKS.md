@@ -1,6 +1,6 @@
 # 任务卡（TASKS）
 
-- 最后更新：2026-12-09（**T-206 代码落地**：公共运行环境与 Provider 专有画像分两层，`ClientEnv` 经 UniFFI 从 Android 传进 Rust；坚果云 UA / Accept-Language / machine_name / Authorization 全部改为按真实环境与官方协议生成，`android` / `netdiskhub` / `0.0.0` 三个占位值与固定机器标识已从生产路径删除；官方同款腾讯验证码 H5 已内嵌，ticket / randstr 交回原生登录。**CI 未跑、真实服务端未验证**）<br>此前：2026-11-30（**T-201b 完成**：生产 HTTP 传输层（ureq 3.5.2，ADR-006 已批准）已接入 `send_file` / `download_to`，仅 HTTPS、证书校验恒定开启、不跟随重定向、不使用环境代理、六段超时全配置、元数据体 8 MiB / 错误体 8 KiB 上限；回环 HTTPS 测试覆盖任务书第十项十点；Rust 172 条测试与 25 条仪器测试在 CI 全绿，CRAP 333 个函数 0 超标。**仍未发出任何真实坚果云请求**。<br>此前：2026-11-29（**T-201b 阶段三 / 四完成**：HTTP 传输层已改为流式接口（`send_file` / `download_to`），上传不再整文件进内存；坚果云已注册进 `provider_ids()` 与 `NetdiskClient::new`，构造与枚举不触网；生产 ureq 传输层仍待 ADR-006 批准，当前以 `UnavailableTransport` 占位并在登录时明确返回 `Network`。<br>此前：2026-11-29（**MVP 正式锁定**：T-005R 的 Go 判定获用户批准，MVP 锁定坚果云（第一家）+ 百度网盘（第二家），`docs/SCOPE.md` §4.1 已落定；百度登录路径按 A/B/C 分档校正——A 尚不具备完整独立实现条件、B 仍需攻关、C 为优先实现路径；新增 **T-201b 坚果云生产 HTTP 传输层**任务卡，ADR-006 提案待批准，未新增任何 HTTP 客户端依赖。<br>此前：2026-11-28（**T-003 / T-103 完成**：仪器测试在 CI 真实跑通 —— `build` run 46150707856 于 API 36 模拟器上 22 条用例全绿（T-003 十项 + T-103 十二项），APK 产物已下载核验；期间记录 android-37 镜像 RegionSampling 崩溃与三条测试自身缺陷的修复。<br>此前：2026-11-28（**T-101 / T-102 完成**：统一 Provider 接口（模型 / 认证输入 / 不透明会话 / 十类统一错误 / 九项操作 / UniFFI 句柄导出）与两个行为不同的 MockProvider 已落地，Rust 单元测试 12 个全绿（含同一套契约测试对两个实现各跑一遍），CI 新增 Rust 测试步骤且 Android 构建与双 ABI 检查未受影响。<br>此前：2026-11-28（**T-006 最终一致性校正完成**：`t_cuid`/`t_appname` 字段来源更正（索引 38/39 曾写反）、`i()` 已确认进入最终请求、`sf_zid` 七分支与 62 位常量已闭环、验证码 WebView 与坚果云 R27 统一口径并新增「A 密码路径同样存在 50052 挑战分支」；三路径档位不变（A 可行 / B 需攻关 / C 可行）；T-005 历史 No-Go 未改写、MVP 未锁定、未启动阶段 2。<br>此前：2026-11-28（**T-006 补充收口完成**：`libbaiduprotect_sec.so` 已闭环、短信发码已取证但 **B 路径降级为「需攻关」**、扫码 `hostDeviceId` 已闭环为「官方不生成」、`cuid` 官方算法已定位；百度整体仍判「原生登录可行」但成立路径收窄为 A/C；T-005 历史 No-Go 未改写、MVP 未锁定。<br>此前：2026-11-28（T-006 完成：百度改判「原生登录可行（静态可行，动态未验证）」，硬准入数量 1 → 2；T-005 的历史 No-Go 结论未改写、MVP 未锁定；此前 T-002c / T-002d / T-005 完成、T-002e 第 3 轮已归档）
+- 最后更新：2026-12-09（**T-206 代码落地**：公共运行环境与 Provider 专有画像分两层，`ClientEnv` 经 UniFFI 从 Android 传进 Rust；坚果云 UA / Accept-Language / machine_name / Authorization 全部改为按真实环境与官方协议生成，`android` / `netdiskhub` / `0.0.0` 三个占位值与固定机器标识已从生产路径删除；官方同款腾讯验证码 H5 已内嵌，ticket / randstr 交回原生登录。**CI 已全绿（build / test / rust / quality-gate），真实服务端仍未验证**）<br>此前：2026-11-30（**T-201b 完成**：生产 HTTP 传输层（ureq 3.5.2，ADR-006 已批准）已接入 `send_file` / `download_to`，仅 HTTPS、证书校验恒定开启、不跟随重定向、不使用环境代理、六段超时全配置、元数据体 8 MiB / 错误体 8 KiB 上限；回环 HTTPS 测试覆盖任务书第十项十点；Rust 172 条测试与 25 条仪器测试在 CI 全绿，CRAP 333 个函数 0 超标。**仍未发出任何真实坚果云请求**。<br>此前：2026-11-29（**T-201b 阶段三 / 四完成**：HTTP 传输层已改为流式接口（`send_file` / `download_to`），上传不再整文件进内存；坚果云已注册进 `provider_ids()` 与 `NetdiskClient::new`，构造与枚举不触网；生产 ureq 传输层仍待 ADR-006 批准，当前以 `UnavailableTransport` 占位并在登录时明确返回 `Network`。<br>此前：2026-11-29（**MVP 正式锁定**：T-005R 的 Go 判定获用户批准，MVP 锁定坚果云（第一家）+ 百度网盘（第二家），`docs/SCOPE.md` §4.1 已落定；百度登录路径按 A/B/C 分档校正——A 尚不具备完整独立实现条件、B 仍需攻关、C 为优先实现路径；新增 **T-201b 坚果云生产 HTTP 传输层**任务卡，ADR-006 提案待批准，未新增任何 HTTP 客户端依赖。<br>此前：2026-11-28（**T-003 / T-103 完成**：仪器测试在 CI 真实跑通 —— `build` run 46150707856 于 API 36 模拟器上 22 条用例全绿（T-003 十项 + T-103 十二项），APK 产物已下载核验；期间记录 android-37 镜像 RegionSampling 崩溃与三条测试自身缺陷的修复。<br>此前：2026-11-28（**T-101 / T-102 完成**：统一 Provider 接口（模型 / 认证输入 / 不透明会话 / 十类统一错误 / 九项操作 / UniFFI 句柄导出）与两个行为不同的 MockProvider 已落地，Rust 单元测试 12 个全绿（含同一套契约测试对两个实现各跑一遍），CI 新增 Rust 测试步骤且 Android 构建与双 ABI 检查未受影响。<br>此前：2026-11-28（**T-006 最终一致性校正完成**：`t_cuid`/`t_appname` 字段来源更正（索引 38/39 曾写反）、`i()` 已确认进入最终请求、`sf_zid` 七分支与 62 位常量已闭环、验证码 WebView 与坚果云 R27 统一口径并新增「A 密码路径同样存在 50052 挑战分支」；三路径档位不变（A 可行 / B 需攻关 / C 可行）；T-005 历史 No-Go 未改写、MVP 未锁定、未启动阶段 2。<br>此前：2026-11-28（**T-006 补充收口完成**：`libbaiduprotect_sec.so` 已闭环、短信发码已取证但 **B 路径降级为「需攻关」**、扫码 `hostDeviceId` 已闭环为「官方不生成」、`cuid` 官方算法已定位；百度整体仍判「原生登录可行」但成立路径收窄为 A/C；T-005 历史 No-Go 未改写、MVP 未锁定。<br>此前：2026-11-28（T-006 完成：百度改判「原生登录可行（静态可行，动态未验证）」，硬准入数量 1 → 2；T-005 的历史 No-Go 结论未改写、MVP 未锁定；此前 T-002c / T-002d / T-005 完成、T-002e 第 3 轮已归档）
 - 一个任务一节
 
 ## 编号索引
@@ -26,7 +26,7 @@
 | T-201b | 坚果云生产 HTTP 传输层（ADR-006 + 流式传输 + 注册 Provider） | 2 | **已完成**（四阶段全部落地：ADR 已批准、ureq 传输层已接入、流式已完成、Provider 已注册） |
 | T-202 | 坚果云 Android 端到端功能切片（登录 / 目录浏览 / 下载） | 2 | **已完成**（登录页 + 目录页 + SAF 下载 + 会话管理全部落地，33 条仪器测试在 CI 全绿） |
 | T-203 | 坚果云文件上传（含分片） | 2 | **进行中**（工作 A 已完成；工作 B 取证已完成并判 A；工作 C 依赖 T-202 真实设备验收） |
-| T-206 | 官方 Android 客户端环境复刻与跨网盘风控适配 | 2 | **代码已落地，待 CI 与真机验证**（Rust 侧环境传递 / 画像 / 安装标识 / 验证码续接已完成；Kotlin 侧环境注入与验证码面板已完成；真实服务端未验证） |
+| T-206 | 官方 Android 客户端环境复刻与跨网盘风控适配 | 2 | **代码已落地，CI 已全绿，待真机验证**（Rust 侧环境传递 / 画像 / 安装标识 / 验证码续接已完成；Kotlin 侧环境注入与验证码面板已完成；四个 workflow 实跑通过；真实服务端未验证） |
 
 **编号规则**
 
@@ -109,6 +109,7 @@ reverse/ 目录用于存放反编译资料（不进 Git）。
 - 登录可行性结论缺失
 - 静默降级为间接登录方案
 
+### 约束
 ### 约束
 
 - 不写生产业务代码；不新增依赖；不改架构
@@ -2303,7 +2304,7 @@ Android Uri
 ## T-206（阶段2）：官方 Android 客户端环境复刻与跨网盘风控适配
 
 - 阶段：2
-- 状态：**进行中 —— 代码已落地，待 CI 与真机验证**（2026-12-09）
+- 状态：**进行中 —— 代码已落地，CI 已全绿，待真机验证**（2026-12-09）
 - 依赖：T-201b（生产 HTTP 传输层）、T-202（Android 端到端切片）
 - 关联：`docs/evidence/provider-client-environment-template.md`（新建）、`docs/RISKS.md` R27
 
@@ -2386,7 +2387,7 @@ Kotlin（`app/src/main/kotlin/com/netdiskhub/app/`）：
 - [x] 官方验证码交互能把 ticket / randstr 交回原生登录。
 - [x] 跨网盘环境审计模板已建立，百度已有证据已索引。
 - [x] AGENTS.md 第 13 条写入 Provider 环境审计准入规则。
-- [ ] CI（build / test / rust / quality-gate）全绿。
+- [x] CI（build / test / rust / quality-gate）全绿：build run 48159188396、test run 48159188286、quality-gate run 48160855465 的两个 job 全部 success。
 - [ ] 真机 + 真实账号验证：是否仍 `needRealCaptcha`、验证码能否完成、ticket/randstr 是否进入请求、登录是否成功。
 
 ### 约束
@@ -2396,6 +2397,32 @@ Kotlin（`app/src/main/kotlin/com/netdiskhub/app/`）：
 - 不把推测写成事实；网络层无法静态比较的项目写明「无法静态比较」。
 - 不声称「本地编译通过」「本地测试通过」，一切以 CI 为准。
 - 真实验证只用用户自己的账号，结果脱敏。
+
+### CI 实测（2026-12-09）
+
+全部结果取自 GitHub Actions 真实日志，未在本地编译。
+
+| workflow | run | 结论 | 关键数据 |
+|---|---|---|---|
+| build | 48159188396 | success | BUILD SUCCESSFUL；仪器测试 41 条全绿；APK artifact app-debug-apk id 16217185348，13270436 B，digest sha256:8ca1bb14b1906775bf18382a8cd7835531c3953a4f21e39eb88598f9b242cf9c |
+| test | 48159188286 | success | Kotlin JVM 98 条全绿 |
+| rust | quality-gate 的 rust job | success | 208 条（186 单元 + 22 回环）全绿 |
+| quality-gate | 48160855465 | success（两个 job） | lint exit=0；kotlin totals: tests=98 failures=0 errors=0 skipped=0；crap: methods=305 over_threshold=0 threshold=6.00；rust totals: suites=4 passed=208 failed=0 |
+
+### CI 期间发现并修复的三个问题
+
+| 现象 | 根因 | 修复 |
+|---|---|---|
+| quality-gate android job 报 CaptchaResultKt.parseCaptchaResult CRAP=11.02、numberAfter CRAP=8.00、AndroidClientEnvironment.snapshotOf CRAP=72.00 | 直接读 android.os.Build 的方法在宿主机 JVM 上恒零覆盖，且解析函数分支过多 | 抽出纯函数 platformSnapshot() 与 textOf()；parseCaptchaResult 收敛为 ret 分派加 successFrom / failureFrom；numberAfter 拆出 skipSign / digitsEnd |
+| quality-gate rust job 报 provider_info CRAP=30.0 且零覆盖、uuid_bytes CRAP=8.0、NetdiskClient::new CRAP=6.0 | 新导出函数没有测试；uuid_bytes 分支过密 | 抽出 unknown_provider() 与 backend_of() 供三处共用并补 7 条测试；uuid_bytes 拆出 fill_nibbles / absorb / put_nibble |
+| quality-gate android job 报 AppControllerTest.repeatedClicksWhileLoggingInAreIgnored 断言失败 | 该用例 login() 后立刻读 loginInProgress，后台线程在慢机器上已经跑完，属于用例自身竞态 | 改为用 CountDownLatch 把首次登录卡在后台线程，再补两次点击，断言不再依赖线程调度速度 |
+
+### 仍未验证
+
+- 真实服务端是否仍返回 needRealCaptcha。
+- 腾讯验证码在真机上能否完成、回传的 ticket 与 randstr 是否被 loginV2 接受。
+- 实时设备参数进入 UA 后服务端的行为差异。
+- 后续文件请求是否因环境变化出现新的风控。
 
 ### 打回条件
 

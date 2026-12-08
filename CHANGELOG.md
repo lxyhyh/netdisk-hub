@@ -6,7 +6,7 @@
 
 ### T-206：官方 Android 客户端环境复刻与跨网盘风控适配（2026-12-09）
 
-**结论：把客户端运行环境从「Rust 里硬编码的占位值」改为「Android 平台层读真实值 → UniFFI → Provider Adapter 按官方协议生成」，并复刻官方的人机验证交互。坚果云生产 UA 由 `NutstoreApp-Android-android-netdiskhub-0.0.0` 改为官方公式 + 真实 Build + 官方 4.26.5；Accept-Language 由无条件 `zh_CN` 改为官方 Locale 二分；machine_name 由固定字符串改为官方 `Base64(大端 16 字节 UUID)`；`needRealCaptcha` 由直接报错改为内嵌官方同一份腾讯验证码 H5 并把 ticket / randstr 交回原生登录。本批没有发出任何真实坚果云请求，服务端是否接受仍未验证。**
+**结论：把客户端运行环境从「Rust 里硬编码的占位值」改为「Android 平台层读真实值 → UniFFI → Provider Adapter 按官方协议生成」，并复刻官方的人机验证交互。坚果云生产 UA 由 `NutstoreApp-Android-android-netdiskhub-0.0.0` 改为官方公式 + 真实 Build + 官方 4.26.5；Accept-Language 由无条件 `zh_CN` 改为官方 Locale 二分；machine_name 由固定字符串改为官方 `Base64(大端 16 字节 UUID)`；`needRealCaptcha` 由直接报错改为内嵌官方同一份腾讯验证码 H5 并把 ticket / randstr 交回原生登录。本批没有发出任何真实坚果云请求，服务端是否接受仍未验证。`build` / `test` / `rust` / `quality-gate` 四个 workflow 已在 CI 实跑全绿。**
 
 #### 新增
 
@@ -42,10 +42,19 @@
 
 #### 测试
 
-- Rust：新增环境校验 6 条、画像 6 条、标识 5 条、挑战续接 2 条、指纹 3 条等；`cargo test --workspace --locked` 本机 lib 180 条 + 集成 22 条通过（**宿主机结果，不代表 Android 编译**）。
-- Kotlin JVM：新增 `CaptchaTest`（语言 5 条 + 结果解析 3 条）、`ClientEnvironmentTest`（6 条）、`AppControllerTest` 验证链路 4 条，合计 92 条。
-- Android 仪器：新增 `ClientEnvironmentTest` 8 条（`t206_` 前缀），合计 41 条。
+- Rust：新增环境校验 6 条、画像 6 条、标识 5 条、挑战续接 2 条、指纹 3 条等；CI 实测 208 条（186 单元 + 22 回环）全绿。
+- Kotlin JVM：新增 `CaptchaTest`（语言 5 条 + 结果解析 3 条）、`ClientEnvironmentTest`（6 条）、`AppControllerTest` 验证链路 4 条，CI 实测 98 条全绿。
+- Android 仪器：新增 `ClientEnvironmentTest` 8 条（`t206_` 前缀），CI 实测 41 条全绿。
 
+#### CI 实测（2026-12-09）
+
+| workflow | run | 结论 | 关键数据 |
+|---|---|---|---|
+| build | 48159188396 | success | BUILD SUCCESSFUL；仪器 41 条全绿；APK artifact id 16217185348，13270436 B，digest sha256:8ca1bb14b1906775bf18382a8cd7835531c3953a4f21e39eb88598f9b242cf9c |
+| test | 48159188286 | success | Kotlin JVM 98 条全绿 |
+| quality-gate | 48160855465 | success（两个 job） | lint exit=0；kotlin totals: tests=98 failures=0 errors=0 skipped=0；crap: methods=305 over_threshold=0 threshold=6.00；rust totals: suites=4 passed=208 failed=0 |
+
+CI 期间修掉三处门禁问题：AndroidClientEnvironment.snapshotOf（宿主机零覆盖，CRAP 72.00）抽成纯函数 platformSnapshot()；parseCaptchaResult / numberAfter 拆成 successFrom / failureFrom / skipSign / digitsEnd 并补缺键用例；Rust 侧 provider_info（零覆盖，CRAP 30.0）抽 unknown_provider() 与 backend_of() 并补 7 条测试、uuid_bytes 拆成 fill_nibbles / absorb / put_nibble；另修掉 AppControllerTest.repeatedClicksWhileLoggingInAreIgnored 的用例自身竞态（改用 CountDownLatch 卡住后台线程）。
 #### 说明
 
 - 本批**没有**在本地编译 Android，所有构建与仪器测试以 CI 为准。
