@@ -49,7 +49,7 @@ class ProviderUseCasesTest {
     /** Provider 列表：两个 Mock 与坚果云都能列出来，字段是通用概念。 */
     @Test
     fun providersAreListedGenerically() {
-        val useCases = ProviderUseCases()
+        val useCases = ProviderUseCases(TestEnv.of())
         try {
             val providers: List<ProviderSummary> = ok(Bg.call { useCases.providers() })
             assertEquals(
@@ -72,7 +72,7 @@ class ProviderUseCasesTest {
     /** 枚举 Provider 不得产生任何网络请求。 */
     @Test
     fun nutstoreIsEnumerableWithoutTouchingTheNetwork() {
-        val useCases = ProviderUseCases()
+        val useCases = ProviderUseCases(TestEnv.of())
         try {
             val providers = ok(Bg.call { useCases.providers() })
             val nutstore = providers.first { it.id == "nutstore" }
@@ -90,7 +90,7 @@ class ProviderUseCasesTest {
     /** 坚果云只有账号密码路径：扫码必须报 Unsupported，而不是伪造成功能缺失以外的东西。 */
     @Test
     fun nutstoreRejectsScanLoginAsUnsupported() {
-        val useCases = ProviderUseCases()
+        val useCases = ProviderUseCases(TestEnv.of())
         try {
             val result =
                 useCases.openSession("nutstore", AuthInput.ScanCode("ticket"))
@@ -103,7 +103,7 @@ class ProviderUseCasesTest {
     /** 同一套 UseCase 对两个 Provider 做登录，调用方式完全一致。 */
     @Test
     fun sameCallShapeWorksForBothProviders() {
-        val useCases = ProviderUseCases()
+        val useCases = ProviderUseCases(TestEnv.of())
         try {
             for ((providerId, auth) in listOf("mock-alpha" to alphaPassword, "mock-beta" to betaPassword)) {
                 val handle: SessionHandle = ok(Bg.call { useCases.openSession(providerId, auth) })
@@ -125,7 +125,7 @@ class ProviderUseCasesTest {
     /** 登录失败：错误密码 → AUTH_FAILED，且错误对象里没有明文口令。 */
     @Test
     fun wrongPasswordBecomesAuthFailedError() {
-        val useCases = ProviderUseCases()
+        val useCases = ProviderUseCases(TestEnv.of())
         try {
             for (providerId in listOf("mock-alpha", "mock-beta")) {
                 val failure = err(
@@ -148,7 +148,7 @@ class ProviderUseCasesTest {
     /** Beta 不支持扫码：UseCase 把 UniFFI 的 Unsupported 统一成 UNSUPPORTED。 */
     @Test
     fun betaScanLoginBecomesUnsupportedError() {
-        val useCases = ProviderUseCases()
+        val useCases = ProviderUseCases(TestEnv.of())
         try {
             val failure = err(
                 Bg.call { useCases.openSession("mock-beta", AuthInput.ScanCode(ticket = "whatever")) },
@@ -169,7 +169,7 @@ class ProviderUseCasesTest {
     /** 列目录与分页：游标翻页能拿到第二页且终止。 */
     @Test
     fun pagingWalksAllEntries() {
-        val useCases = ProviderUseCases()
+        val useCases = ProviderUseCases(TestEnv.of())
         try {
             val handle = ok(Bg.call { useCases.openSession("mock-alpha", alphaPassword) })
             val first = ok(Bg.call { useCases.listFiles(handle, "/", pageSize = 2u) })
@@ -194,7 +194,7 @@ class ProviderUseCasesTest {
     @Test
     fun fullFileOperationChain() {
         val dir = scratchDir("usecase")
-        val useCases = ProviderUseCases()
+        val useCases = ProviderUseCases(TestEnv.of())
         try {
             val handle = ok(Bg.call { useCases.openSession("mock-alpha", alphaPassword) })
             val payload = "usecase-payload"
@@ -235,7 +235,7 @@ class ProviderUseCasesTest {
     /** 错误传播：不存在的路径 → NOT_FOUND 且带回路径。 */
     @Test
     fun missingPathBecomesNotFound() {
-        val useCases = ProviderUseCases()
+        val useCases = ProviderUseCases(TestEnv.of())
         try {
             val handle = ok(Bg.call { useCases.openSession("mock-alpha", alphaPassword) })
             val failure = err(Bg.call { useCases.listFiles(handle, "/never-existed") })
@@ -250,7 +250,7 @@ class ProviderUseCasesTest {
     /** 非法参数：路径含 .. 由 Rust 拒绝，UseCase 统一成 INVALID_ARGUMENT。 */
     @Test
     fun illegalPathBecomesInvalidArgument() {
-        val useCases = ProviderUseCases()
+        val useCases = ProviderUseCases(TestEnv.of())
         try {
             val handle = ok(Bg.call { useCases.openSession("mock-alpha", alphaPassword) })
             val failure = err(Bg.call { useCases.listFiles(handle, "/a/../b") })
@@ -264,7 +264,7 @@ class ProviderUseCasesTest {
     /** Session 生命周期：关闭后句柄失效，重复关闭与继续使用都返回 INVALID_SESSION。 */
     @Test
     fun closedSessionBecomesInvalidSession() {
-        val useCases = ProviderUseCases()
+        val useCases = ProviderUseCases(TestEnv.of())
         try {
             val handle = ok(Bg.call { useCases.openSession("mock-alpha", alphaPassword) })
             ok(Bg.call { useCases.closeSession(handle) })
@@ -294,7 +294,7 @@ class ProviderUseCasesTest {
      */
     @Test
     fun mainThreadCallsAreRejected() {
-        val useCases = ProviderUseCases()
+        val useCases = ProviderUseCases(TestEnv.of())
         try {
             val thrown = AtomicReference<Throwable?>(null)
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
@@ -319,7 +319,7 @@ class ProviderUseCasesTest {
     /** 未知 Provider：NotFound 被映射成 NOT_FOUND，且不是 UNEXPECTED。 */
     @Test
     fun unknownProviderBecomesNotFound() {
-        val useCases = ProviderUseCases()
+        val useCases = ProviderUseCases(TestEnv.of())
         try {
             val failure = err(Bg.call { useCases.openSession("mock-gamma", alphaPassword) })
             assertEquals(ErrorKind.NOT_FOUND, failure.kind)

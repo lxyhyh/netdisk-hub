@@ -71,6 +71,42 @@ pub struct CaptchaTicket {
     pub randstr: String,
 }
 
+impl CaptchaTicket {
+    /// 由人机验证结果构造：官方在挑战通过后只回传 ticket 与 randstr，
+    /// custom_ticket / exp / sig / reusable 一律为 null（m.java:22-25 走 D(str,str2,str3,str4,str5,null,null,null,null)），
+    /// 而 JSON 助手对 null 是「删键」。因此这里把票据组置空，由 push_custom_ticket_group 跳过。
+    pub fn from_challenge(challenge: &crate::model::HumanChallenge) -> Self {
+        Self {
+            custom_ticket: String::new(),
+            exp: 0,
+            sig: String::new(),
+            reusable: false,
+            need_real_captcha: true,
+            ticket: challenge.ticket.clone(),
+            randstr: challenge.token.clone(),
+        }
+    }
+
+    /// 写 custom_ticket / exp / sig / reusable 四个字段。
+    ///
+    /// 只有真的拿到票据（custom_ticket 非空）才写：挑战通过后的那一跳
+    /// custom_ticket 是 null，官方客户端不会发这四个键（m.java:21-25）。
+    fn push_custom_ticket_group(&self, out: &mut String) {
+        if self.custom_ticket.is_empty() {
+            return;
+        }
+        push_field(out, "custom_ticket", &self.custom_ticket, true);
+        push_raw(out, "exp", &self.exp.to_string(), true);
+        push_field(out, "sig", &self.sig, true);
+        push_raw(
+            out,
+            "reusable",
+            if self.reusable { "true" } else { "false" },
+            true,
+        );
+    }
+}
+
 /// 登录成功后服务端返回的凭据。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoginResponse {
@@ -138,15 +174,7 @@ impl LoginRequest {
         let Some(ticket) = self.captcha.as_ref() else {
             return;
         };
-        push_field(out, "custom_ticket", &ticket.custom_ticket, true);
-        push_raw(out, "exp", &ticket.exp.to_string(), true);
-        push_field(out, "sig", &ticket.sig, true);
-        push_raw(
-            out,
-            "reusable",
-            if ticket.reusable { "true" } else { "false" },
-            true,
-        );
+        ticket.push_custom_ticket_group(out);
         // ticket / randstr 只在网页验证码挑战后才有值；官方 10 参重载传 null，
         // JSON 助手对 null 是「删掉这个键」，所以空值也照做。
         if !ticket.ticket.is_empty() {

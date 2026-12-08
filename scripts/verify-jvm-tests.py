@@ -18,12 +18,25 @@ import os
 import sys
 import xml.etree.ElementTree as ET
 
-MIN_TESTS = 72
+MIN_TESTS = 92
 
 RESULT_DIR = "app/build/test-results/testDebugUnitTest"
 HTML_DIR = "app/build/reports/tests/testDebugUnitTest"
 
 REQUIRED_CASES = [
+    "simplifiedChineseMapsToZhCn",
+    "traditionalChineseFallsBackToZhHk",
+    "anyNonChineseLanguageMapsToEnglish",
+    "pageUrlCarriesTheOfficialAppIdAndLanguage",
+    "successCarriesTicketAndToken",
+    "cancelledRetIsReportedAsCancellation",
+    "failureCarriesTheServerMessage",
+    "everyFieldIsCarriedOver",
+    "machineNameIsNotRegeneratedDuringAssembly",
+    "humanVerificationOpensTheChallengePanelWithoutBypass",
+    "challengeResultResumesTheSameLogin",
+    "dismissingTheChallengeDoesNotRetryTheLogin",
+    "challengeWithoutAPendingLoginIsIgnored",
     "successReturnsValue",
     "failureReturnsError",
     "networkIsRetryable",
@@ -46,7 +59,6 @@ REQUIRED_CASES = [
     "successfulLoginKeepsTheSessionAndClearsThePassword",
     "successfulLoginLoadsTheRootDirectoryAutomatically",
     "failedLoginShowsAMappedMessageAndClearsThePassword",
-    "humanVerificationIsReportedWithoutBypass",
     "enteringAndLeavingDirectoriesKeepsProviderPathsVerbatim",
     "refreshReloadsTheCurrentDirectoryFromTheFirstPage",
     "pagingKeepsTheCursorAndAppendsEntries",
@@ -65,7 +77,7 @@ REQUIRED_CASES = [
     "onlyTheMissingFieldIsReported",
     "filledFormIsValid",
     "fixedCategoriesUseFixedText",
-    "humanVerificationPointsToTheOfficialClient",
+    "humanVerificationPointsToTheVerificationPanel",
     "detailBearingCategoriesKeepTheDetail",
     "everyCategoryHasAMessage",
     "smallValuesUseBytes",

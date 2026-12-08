@@ -4,6 +4,54 @@
 
 ## [未发布]
 
+### T-206：官方 Android 客户端环境复刻与跨网盘风控适配（2026-12-09）
+
+**结论：把客户端运行环境从「Rust 里硬编码的占位值」改为「Android 平台层读真实值 → UniFFI → Provider Adapter 按官方协议生成」，并复刻官方的人机验证交互。坚果云生产 UA 由 `NutstoreApp-Android-android-netdiskhub-0.0.0` 改为官方公式 + 真实 Build + 官方 4.26.5；Accept-Language 由无条件 `zh_CN` 改为官方 Locale 二分；machine_name 由固定字符串改为官方 `Base64(大端 16 字节 UUID)`；`needRealCaptcha` 由直接报错改为内嵌官方同一份腾讯验证码 H5 并把 ticket / randstr 交回原生登录。本批没有发出任何真实坚果云请求，服务端是否接受仍未验证。**
+
+#### 新增
+
+- `rust/core/src/client_env.rs`：`ClientEnv`（UniFFI Record，9 字段）+ `validate()` + `accept_language()`。必填字段空缺或 SDK 版本为 0 直接 `InvalidArgument`，不回落占位值。
+- `rust/core/src/nutstore_profile.rs`：`OFFICIAL_PACKAGE` / `OFFICIAL_VERSION_NAME = 4.26.5` / `OFFICIAL_VERSION_CODE = 174`；`NutstoreProfile::from_env()` 用真实环境拼官方 UA。
+- `rust/core/src/nutstore_identity.rs`：`machine_name_from_uuid()` 复刻 `Base64(大端 16 字节 UUID)`，畸形 UUID 拒绝且不回显原文。
+- `rust/core/src/` `model.rs` 新增 `HumanChallenge`（ticket / token）与 `ClientFingerprint`（user_agent / accept_language）。
+- `app/src/main/kotlin/com/netdiskhub/app/platform/ClientEnvironment.kt`：从 `android.os.Build` / `Locale` / `TimeZone` 读真实环境，machine_name 存 SharedPreferences（安装级、全账号共用、不每请求重算），`resolveMachineName()` 抽为纯函数以便宿主机单测。
+- `app/src/main/kotlin/com/netdiskhub/app/ui/verification/`：`CaptchaResult.kt`、`CaptchaLanguage.kt`、`TencentCaptchaView.kt`、`VerificationPanel.kt`。
+- `app/src/main/assets/TencentCaptchaH5.html`：与官方 APK 内同一份页面（1522 B，sha256 `f1ed80a04165f0b675250fc5ef9acdd158bbae7bbd508d827956def9bfb0068d`）。
+- `docs/evidence/provider-client-environment-template.md`（314 行）：跨网盘环境审计模板，含坚果云完整实例与百度索引化。
+- `AGENTS.md` 第 9.1 条（人机验证 WebView 的边界五条）与第 13 条（新 Provider 环境审计准入，含十条禁止行为）。
+
+#### 修改
+
+- `rust/core/src/nutstore_auth.rs` / `nutstore_backend.rs`：三个字段合并为 `profile: NutstoreProfile`；删除 `DEFAULT_MACHINE_NAME` 与 `DEFAULT_UA_OS_RELEASE` / `DEFAULT_UA_DEVICE_MODEL` / `DEFAULT_UA_APP_VERSION` 及 `default_user_agent()`；删除四个 setter；`NutstoreBackend::new(transport, profile)`。
+- `rust/core/src/provider.rs`：新增 `connect_with_challenge()`，默认返回 `Unsupported`。
+- `rust/core/src/nutstore_wire.rs`：`CaptchaTicket::from_challenge()`；`push_captcha` 拆成 custom_ticket 组与 ticket/randstr 两段，对齐官方挑战后只带后两项。
+- `rust/core/src/ffi.rs`：`NetdiskClient::new(providerId, env)`、`connectWithChallenge`、顶层 `providerInfo(id)`、`machineNameFromUuid`、`clientFingerprint`。
+- `app/src/main/kotlin/.../usecase/ProviderUseCases.kt`：构造接收 `ClientEnv?`；`providers()` 改用顶层 `providerInfo()`（枚举不依赖环境）；新增 `openSessionWithChallenge()`。
+- `app/src/main/kotlin/.../usecase/ProviderGateway.kt` / `UseCaseProviderGateway.kt`：新增 `openSessionWithChallenge`。
+- `app/src/main/kotlin/.../ui/AppController.kt`：新增 `pendingChallenge` 与验证三段回调；验证取消不重试登录，密码只留在私有字段。
+- `app/src/main/kotlin/.../ui/AppUiState.kt`：新增 `verificationVisible` / `verificationSubmitting` / `verificationError`。
+- `app/src/main/kotlin/.../ui/AppViewModel.kt` / `NetdiskHubApp.kt` / `LoginValidation.kt`：注入环境、挂载验证面板、文案改为「请在验证窗口中完成」。
+- `.github/workflows/quality-gate.yml` Gate 4：新增两条 `--exclude`（`VerificationPanelKt`、`TencentCaptchaView`），理由写在注释里 —— 宿主机无执行路径、覆盖率恒 0。
+- `scripts/verify-jvm-tests.py`（`MIN_TESTS` 87 → 92，用例名清单补 13 条并修正 2 条过期名）、`scripts/verify-android-test-results.py`（`EXPECTED_MIN` 33 → 41，新增 T206 八条）、`scripts/verify-rust-tests.py`（`MIN_PASSED` 180 → 202）。
+- 文档：`docs/evidence/index-template.md`（新增 §1.2 环境审计索引）、`index-坚果云.md`（新增 §3.4 环境三件套复核）、`index-百度.md`（新增 §4.5 环境参数索引）、`docs/ARCHITECTURE.md`（§3 真实目录树 + §4.1 两层环境）、`docs/PROVIDERS.md`（§6.13 环境审计状态）、`docs/API_FACTS.md`（百度 UA 待确认项部分关闭 + 坚果云四条环境事实）、`docs/TASKS.md`（T-206 任务卡）。
+
+#### 修复
+
+- 生产路径上的三段 UA 占位值与固定机器标识全部删除。
+- `client_env.rs` 的 `REQUIRED` 用 `type FieldReader` 消掉 `clippy::type_complexity`；`nutstore_identity.rs` 用 `is_multiple_of` 消掉 `clippy::manual_is_multiple_of`。
+
+#### 测试
+
+- Rust：新增环境校验 6 条、画像 6 条、标识 5 条、挑战续接 2 条、指纹 3 条等；`cargo test --workspace --locked` 本机 lib 180 条 + 集成 22 条通过（**宿主机结果，不代表 Android 编译**）。
+- Kotlin JVM：新增 `CaptchaTest`（语言 5 条 + 结果解析 3 条）、`ClientEnvironmentTest`（6 条）、`AppControllerTest` 验证链路 4 条，合计 92 条。
+- Android 仪器：新增 `ClientEnvironmentTest` 8 条（`t206_` 前缀），合计 41 条。
+
+#### 说明
+
+- 本批**没有**在本地编译 Android，所有构建与仪器测试以 CI 为准。
+- 网络环境（TLS 版本、密码套件、ALPN、HTTP/2、连接复用）在官方客户端上**无法静态比较**，模板里如实写「无法静态比较」，未断言 TLS 指纹必然导致验证码。
+- 真实服务端验证尚未进行：是否仍返回 `needRealCaptcha`、验证码能否完成、ticket/randstr 是否被接受、登录是否成功，均待真机 + 用户账号验证。
+- T-203 上传任务保持独立状态，未混入本批。
 ### T-202：坚果云 Android 端到端功能切片（登录 / 目录浏览 / 下载）（2026-12-03）
 
 **结论：把 Android 端从「只有静态首页」推进到「用户可以在手机上实际操作坚果云」。交付完整链路：打开 App → 输入账号密码 → 主动登录 → 查看根目录 → 进入子目录 → 选择文件 → 下载到手机。`build` run `47004358803` 33 条仪器测试全绿，`quality-gate` run `47006206287` 两个 job 全绿。本批没有登录真实账号，没有发出任何真实坚果云请求。**

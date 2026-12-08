@@ -5,6 +5,8 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import com.netdiskhub.app.platform.AndroidClientEnvironment
+import com.netdiskhub.app.usecase.ProviderUseCases
 import com.netdiskhub.app.usecase.UseCaseProviderGateway
 import java.io.File
 import java.util.concurrent.ExecutorService
@@ -45,6 +47,13 @@ class AppViewModel internal constructor(
 
     fun download(entry: RemoteEntry, target: SaveTarget) = controller.download(entry, target)
 
+    fun onVerificationSucceeded(ticket: String, token: String) =
+        controller.onVerificationSucceeded(ticket, token)
+
+    fun onVerificationDismissed() = controller.onVerificationDismissed()
+
+    fun onVerificationFailed(message: String) = controller.onVerificationFailed(message)
+
     fun logout() = controller.logout()
 
     fun clearNotice() = controller.clearNotice()
@@ -55,7 +64,12 @@ class AppViewModel internal constructor(
         super.onCleared()
     }
 
-    /** 生产构造：真实网关 + 单线程 worker + 应用私有缓存目录。 */
+    /**
+     * 生产构造：真实网关 + 单线程 worker + 应用私有缓存目录 + 真实设备环境。
+     *
+     * 设备环境在构造时读一次：Build / Locale / 时区不会在进程生命周期内变化，
+     * 每请求重读既没必要，也会让 UA 与 machine_name 有机会不一致。
+     */
     class Factory(private val application: Application) : ViewModelProvider.Factory {
 
         @Suppress("UNCHECKED_CAST")
@@ -64,7 +78,9 @@ class AppViewModel internal constructor(
                 Thread(runnable, "netdiskhub-work").apply { isDaemon = true }
             }
             val tempDir: File = File(application.cacheDir, "downloads").apply { mkdirs() }
-            return AppViewModel(AppController(UseCaseProviderGateway(), workers, tempDir), workers) as T
+            val env = AndroidClientEnvironment.load(application)
+            val gateway = UseCaseProviderGateway(ProviderUseCases(env))
+            return AppViewModel(AppController(gateway, workers, tempDir), workers) as T
         }
     }
 }

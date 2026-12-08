@@ -15,14 +15,8 @@ use std::sync::Arc;
 use crate::error::NetdiskError;
 use crate::http::{HttpRequest, HttpResponse, HttpTransport};
 use crate::model::AuthInput;
+use crate::nutstore_profile::NutstoreProfile;
 use crate::nutstore_wire::{self, CaptchaTicket, LoginRequest, LoginResponse};
-
-/// 默认设备名。
-///
-/// 客户端把 machine_name 存进本地库（dao/x.java:14，键名 machine_name），
-/// 生成算法在静态证据里没有定位到（全仓只见到读取与清空，没有写入点），
-/// 属于**待确认**。这里用一个固定、可辨识的自有标识，避免伪装成官方客户端设备。
-pub const DEFAULT_MACHINE_NAME: &str = "netdiskhub-android";
 
 /// 认证后的会话凭据。
 ///
@@ -78,40 +72,30 @@ impl AuthState {
 pub struct NutstoreAuth {
     transport: Arc<dyn HttpTransport>,
     host: String,
-    user_agent: String,
-    accept_language: String,
-    machine_name: String,
+    /// 官方客户端环境画像：UA / Accept-Language / machine_name 的唯一来源。
+    ///
+    /// 早先这里是三个独立字符串字段，默认值分别是写死的
+    /// android / netdiskhub / 0.0.0 与 netdiskhub-android。
+    /// 那些占位值会让服务端识别出「不是官方客户端」，已全部移除：
+    /// 现在没有真实环境就构造不出 Adapter（见 crate::client_env::ClientEnv::validate）。
+    profile: NutstoreProfile,
     state: AuthState,
 }
 
 impl NutstoreAuth {
-    /// 用注入的传输层构造；生产实现自己提供真实传输层。
-    pub fn new(transport: Arc<dyn HttpTransport>, user_agent: impl Into<String>) -> Self {
+    /// 用注入的传输层与官方环境画像构造。
+    pub fn new(transport: Arc<dyn HttpTransport>, profile: NutstoreProfile) -> Self {
         Self {
             transport,
             host: nutstore_wire::DEFAULT_HOST.to_string(),
-            user_agent: user_agent.into(),
-            accept_language: "zh_CN".to_string(),
-            machine_name: DEFAULT_MACHINE_NAME.to_string(),
+            profile,
             state: AuthState::Anonymous,
         }
-    }
-
-    /// 覆盖设备名（参与 Authorization 的 Base64）。
-    pub fn with_machine_name(mut self, machine_name: impl Into<String>) -> Self {
-        self.machine_name = machine_name.into();
-        self
     }
 
     /// 覆盖服务地址（企业版/自建域名场景；默认 app.jianguoyun.com）。
     pub fn with_host(mut self, host: impl Into<String>) -> Self {
         self.host = host.into();
-        self
-    }
-
-    /// 覆盖 Accept-Language。
-    pub fn with_accept_language(mut self, language: impl Into<String>) -> Self {
-        self.accept_language = language.into();
         self
     }
 
@@ -183,8 +167,11 @@ impl NutstoreAuth {
 
     /// 发出登录请求并解析响应；不改内部状态。
     fn post_login(&self, request: &LoginRequest) -> Result<LoginResponse, NetdiskError> {
-        let http: HttpRequest =
-            request.to_http(&self.host, &self.user_agent, &self.accept_language);
+        let http: HttpRequest = request.to_http(
+            &self.host,
+            &self.profile.user_agent,
+            &self.profile.accept_language,
+        );
         let response: HttpResponse = self.transport.execute(&http)?;
         nutstore_wire::parse_login_response(response.status, &response.body)
     }
@@ -201,7 +188,7 @@ impl NutstoreAuth {
             token: parsed.token,
             user_name,
             uid: parsed.uid,
-            machine_name: self.machine_name.clone(),
+            machine_name: self.profile.machine_name.clone(),
         });
     }
 
@@ -222,8 +209,8 @@ impl NutstoreAuth {
         let request = nutstore_wire::captcha_request(
             &self.host,
             account,
-            &self.user_agent,
-            &self.accept_language,
+            &self.profile.user_agent,
+            &self.profile.accept_language,
         );
         let response = self.transport.execute(&request)?;
         if response.status >= 500 {
@@ -259,10 +246,10 @@ impl NutstoreAuth {
     /// 不带请求头（无 token）构造一个已登录的 Adapter，供文件接口测试用。
     pub fn with_credentials_for_test(
         transport: Arc<dyn HttpTransport>,
-        user_agent: impl Into<String>,
+        profile: NutstoreProfile,
         credentials: NutstoreCredentials,
     ) -> Self {
-        let mut adapter = Self::new(transport, user_agent);
+        let mut adapter = Self::new(transport, profile);
         adapter.state = AuthState::LoggedIn(credentials);
         adapter
     }
@@ -283,17 +270,27 @@ mod tests {
     fn adapter(login: Vec<HttpResponse>) -> NutstoreAuth {
         let mut responses = vec![HttpResponse::ok(captcha_body())];
         responses.extend(login);
-        NutstoreAuth::new(
-            Arc::new(RecordingTransport::new(responses)),
-            nutstore_wire::user_agent("14", "Pixel 8", "4.26.5"),
-        )
+        NutstoreAuth::new(Arc::new(RecordingTransport::new(responses)), profile())
+    }
+
+    /// 测试用官方环境画像：真机参数取自 Android 侧读取的同一套字段。
+    fn profile() -> crate::nutstore_profile::NutstoreProfile {
+        let env = crate::client_env::ClientEnv {
+            os_release: "14".to_string(),
+            sdk_int: 34,
+            device_model: "Pixel 8".to_string(),
+            device_manufacturer: "Google".to_string(),
+            device_brand: "google".to_string(),
+            locale_language: "zh".to_string(),
+            locale_country: "CN".to_string(),
+            time_zone: "Asia/Shanghai".to_string(),
+            machine_name: "bWFjaGluZS0x".to_string(),
+        };
+        crate::nutstore_profile::NutstoreProfile::from_env(&env).expect("测试环境必须合法")
     }
 
     fn adapter_with(responses: Vec<HttpResponse>) -> NutstoreAuth {
-        NutstoreAuth::new(
-            Arc::new(RecordingTransport::new(responses)),
-            nutstore_wire::user_agent("14", "Pixel 8", "4.26.5"),
-        )
+        NutstoreAuth::new(Arc::new(RecordingTransport::new(responses)), profile())
     }
 
     #[test]
@@ -317,13 +314,13 @@ mod tests {
         )]);
         auth.connect_with_password("alice@example.test", "alpha-pass-123", None, None)
             .expect("登录应成功");
-        // Base64("alice")="YWxpY2U="；machine_name 默认是 DEFAULT_MACHINE_NAME；
+        // Base64("alice")="YWxpY2U="；machine_name 来自环境画像；
         // token 明文出现在冒号后。
         assert_eq!(
             auth.authorization_header().expect("应能构造"),
             format!(
                 "YWxpY2U=-{}:tok-1",
-                crate::base64::encode_str(DEFAULT_MACHINE_NAME)
+                crate::base64::encode_str(&profile().machine_name)
             )
         );
     }
@@ -399,7 +396,7 @@ mod tests {
     #[test]
     fn network_failure_is_classified_as_network_error() {
         let transport: Arc<dyn HttpTransport> = Arc::new(FailingTransport::new("超时"));
-        let mut auth = NutstoreAuth::new(transport, "NutstoreApp-Android-14-Pixel-4.26.5");
+        let mut auth = NutstoreAuth::new(transport, profile());
         assert!(matches!(
             auth.connect_with_password("alice@example.test", "alpha-pass-123", None, None),
             Err(NetdiskError::Network { .. })
@@ -437,7 +434,7 @@ mod tests {
             HttpResponse::ok(captcha_body()),
             HttpResponse::ok(br#"{"token":"tok-1","userName":"alice","uid":"42"}"#.to_vec()),
         ]));
-        let mut auth = NutstoreAuth::new(transport.clone(), "NutstoreApp-Android-14-Pixel-4.26.5");
+        let mut auth = NutstoreAuth::new(transport.clone(), profile());
         auth.connect_with_password("alice@example.test", "alpha-pass-123", None, None)
             .expect("登录应成功");
         let requests = transport.recorded();
@@ -464,7 +461,7 @@ mod tests {
             HttpResponse::ok(br#"{"custom_ticket":"","exp":0,"sig":"","reusable":false}"#.to_vec()),
             HttpResponse::ok(br#"{"token":"tok-1","userName":"alice","uid":"42"}"#.to_vec()),
         ]));
-        let mut auth = NutstoreAuth::new(transport.clone(), "UA");
+        let mut auth = NutstoreAuth::new(transport.clone(), profile());
         auth.connect_with_password("alice@example.test", "alpha-pass-123", None, None)
             .expect("登录应成功");
         let body = transport.recorded()[1]
@@ -483,7 +480,7 @@ mod tests {
         let transport = Arc::new(RecordingTransport::new(vec![HttpResponse::ok(
             br#"{"custom_ticket":"ct","needRealCaptcha":true}"#.to_vec(),
         )]));
-        let mut auth = NutstoreAuth::new(transport.clone(), "UA");
+        let mut auth = NutstoreAuth::new(transport.clone(), profile());
         let error = auth
             .connect_with_password("alice@example.test", "alpha-pass-123", None, None)
             .expect_err("要求网页验证码时必须明确失败");
@@ -500,7 +497,7 @@ mod tests {
             HttpResponse::with_status(503, b"oops".to_vec()),
             HttpResponse::ok(br#"{"token":"tok-1","userName":"alice","uid":"42"}"#.to_vec()),
         ]));
-        let mut auth = NutstoreAuth::new(transport.clone(), "UA");
+        let mut auth = NutstoreAuth::new(transport.clone(), profile());
         auth.connect_with_password("alice@example.test", "alpha-pass-123", None, None)
             .expect("取票据 5xx 时按官方行为回退");
         assert_eq!(transport.request_count(), 2);
@@ -512,7 +509,7 @@ mod tests {
             400,
             br#"{"errorCode":"IllegalArgument","detailMsg":"un is blank"}"#.to_vec(),
         )]));
-        let mut auth = NutstoreAuth::new(transport.clone(), "UA");
+        let mut auth = NutstoreAuth::new(transport.clone(), profile());
         let error = auth
             .connect_with_password("alice@example.test", "alpha-pass-123", None, None)
             .expect_err("4xx 必须直接失败");

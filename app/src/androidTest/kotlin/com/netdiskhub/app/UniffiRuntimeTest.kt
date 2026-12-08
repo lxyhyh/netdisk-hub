@@ -37,9 +37,9 @@ class UniffiRuntimeTest {
     private val betaPhone = "13000000002"
     private val betaSmsCode = "222222"
 
-    private fun alphaClient(): NetdiskClient = Bg.call { NetdiskClient("mock-alpha") }
+    private fun alphaClient(): NetdiskClient = Bg.call { NetdiskClient("mock-alpha", null) }
 
-    private fun betaClient(): NetdiskClient = Bg.call { NetdiskClient("mock-beta") }
+    private fun betaClient(): NetdiskClient = Bg.call { NetdiskClient("mock-beta", null) }
 
     private fun alphaSession(client: NetdiskClient): Session = Bg.call {
         client.connect(AuthInput.Password(account = alphaAccount, password = alphaPassword))
@@ -216,7 +216,7 @@ class UniffiRuntimeTest {
     /** 11. 坚果云已注册：可枚举、可构造，且构造与枚举都不产生任何网络请求。 */
     @Test
     fun t11_nutstoreClientIsRegisteredWithoutNetwork() {
-        val client = Bg.call { NetdiskClient("nutstore") }
+        val client = Bg.call { NetdiskClient("nutstore", TestEnv.of()) }
         try {
             val info = Bg.call { client.info() }
             assertEquals("nutstore", info.id)
@@ -290,7 +290,7 @@ class UniffiRuntimeTest {
 
             // 9.3 未知 Provider → NotFound
             try {
-                Bg.call { NetdiskClient("mock-gamma") }
+                Bg.call { NetdiskClient("mock-gamma", null) }
                 fail("未知 Provider 竟然创建成功")
             } catch (expected: NetdiskException.NotFound) {
                 assertTrue(expected.path.contains("mock-gamma"))
@@ -337,7 +337,7 @@ class UniffiRuntimeTest {
             // clone_handle（对已释放的 Arc 做 increment_strong_count）属于 use-after-free。
             // 该行为在绑定里就能看到，不能拿它当断言，否则测试可能直接把进程打崩。
             // 而 client 自身的方法都走 callWithHandle，销毁后必然抛 IllegalStateException。
-            val throwaway = NetdiskClient("mock-alpha")
+            val throwaway = NetdiskClient("mock-alpha", null)
             throwaway.close()
             assertTrue("close() 之后 uniffiIsDestroyed 应为 true", throwaway.uniffiIsDestroyed)
             try {

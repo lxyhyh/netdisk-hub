@@ -46,6 +46,19 @@ internal open class FakeGateway : ProviderGateway {
         return nextLogin
     }
 
+    /** 人机验证续接的返回值；默认与 [nextLogin] 相同。 */
+    var nextChallengeLogin: UseCaseResult<SessionHandle>? = null
+
+    override open fun openSessionWithChallenge(
+        providerId: String,
+        auth: AuthInput,
+        ticket: String,
+        token: String,
+    ): UseCaseResult<SessionHandle> {
+        calls += "openSessionWithChallenge:" + ticket.length + ":" + token.length
+        return nextChallengeLogin ?: nextLogin
+    }
+
     override open fun closeSession(handle: SessionHandle): UseCaseResult<Unit> {
         calls += "closeSession"
         return UseCaseResult.Success(Unit)

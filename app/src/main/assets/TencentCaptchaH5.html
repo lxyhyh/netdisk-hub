@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>验证码</title>
+    <script src="https://turing.captcha.qcloud.com/TJCaptcha.js"></script>
+</head>
+
+<body>
+</body>
+
+<script>
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const appid = urlParams.get("appid");
+    const language = urlParams.get("language");
+
+    try {
+        var options = {
+            needFeedBack: false,
+            userLanguage: language,
+            ready: function (size) {
+                window.jsBridge.ready();
+            }
+        };
+        var captcha1 = new TencentCaptcha(appid, callback, options);
+        captcha1.show();
+    } catch (error) {
+        loadErrorCallback();
+    }
+
+    function callback(res) {
+        if (res.ret === 0) {
+            var result = { ret: res.ret, randstr: res.randstr, ticket: res.ticket };
+            window.jsBridge.getData(JSON.stringify(result));
+        } else if (res.ret === 2) {
+            var result = { ret: res.ret };
+            window.jsBridge.getData(JSON.stringify(result));
+        } else {
+            window.jsBridge.getData(JSON.stringify(res));
+        }
+    }
+
+    function loadErrorCallback() {
+        callback({
+            ret: 3,
+            randstr: '',
+            ticket: '',
+            errorCode: 1001,
+            errorMessage: 'jsload_error',
+        });
+    }
+</script>
+
+</html>

@@ -30,6 +30,12 @@ data class AppUiState(
     val loadingMore: Boolean = false,
     val downloadingPath: String? = null,
     val notice: UiNotice? = null,
+    /** 服务端要求人机验证，界面应弹出官方同款验证码组件。 */
+    val verificationVisible: Boolean = false,
+    /** 验证结果已提交、正在等待登录返回。 */
+    val verificationSubmitting: Boolean = false,
+    /** 验证过程中的失败提示；与 loginError 分开，避免两处文案互相覆盖。 */
+    val verificationError: String? = null,
 ) {
     /** 当前目录：层级栈的最后一个元素，永远不是空串。 */
     val currentPath: String get() = currentPathOf(trail)

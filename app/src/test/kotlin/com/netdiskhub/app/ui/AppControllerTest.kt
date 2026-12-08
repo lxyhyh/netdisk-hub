@@ -125,12 +125,48 @@ class AppControllerTest {
     }
 
     @Test
-    fun humanVerificationIsReportedWithoutBypass() = withController { controller, gateway ->
+    fun humanVerificationOpensTheChallengePanelWithoutBypass() = withController { controller, gateway ->
         gateway.nextLogin = failure(ErrorKind.HUMAN_VERIFICATION_REQUIRED)
         login(controller)
         val state = controller.state()
         assertFalse(state.loggedIn)
-        assertEquals(messageFor(ErrorKind.HUMAN_VERIFICATION_REQUIRED, ""), state.loginError)
+        // 需要人机验证不是「登录失败」：界面弹验证窗口，而不是直接丢掉这次尝试。
+        assertTrue(state.verificationVisible)
+        assertNull(state.loginError)
+        assertTrue(state.password.isEmpty())
+    }
+
+    @Test
+    fun challengeResultResumesTheSameLogin() = withController { controller, gateway ->
+        gateway.nextLogin = failure(ErrorKind.HUMAN_VERIFICATION_REQUIRED)
+        login(controller)
+        gateway.nextChallengeLogin = UseCaseResult.Success(SessionHandle("kh-challenge", FakeGateway.PROVIDER_ID))
+        controller.onVerificationSucceeded("t-1", "r-1")
+        controller.awaitIdle()
+        val state = controller.state()
+        assertTrue(state.loggedIn)
+        assertFalse(state.verificationVisible)
+        assertTrue(gateway.calls.any { it.startsWith("openSessionWithChallenge") }, gateway.calls.toString())
+    }
+
+    @Test
+    fun dismissingTheChallengeDoesNotRetryTheLogin() = withController { controller, gateway ->
+        gateway.nextLogin = failure(ErrorKind.HUMAN_VERIFICATION_REQUIRED)
+        login(controller)
+        val before = gateway.calls.count { it == "openSession" }
+        controller.onVerificationDismissed()
+        controller.awaitIdle()
+        val state = controller.state()
+        assertFalse(state.verificationVisible)
+        assertFalse(state.loggedIn)
+        assertEquals(before, gateway.calls.count { it == "openSession" })
+    }
+
+    @Test
+    fun challengeWithoutAPendingLoginIsIgnored() = withController { controller, gateway ->
+        controller.onVerificationSucceeded("t", "r")
+        controller.awaitIdle()
+        assertTrue(gateway.calls.none { it.startsWith("openSessionWithChallenge") }, gateway.calls.toString())
     }
 
     @Test

@@ -266,6 +266,25 @@ grep -rln --include=*.java -e 'CookieStore' -e 'BDUSS.*SharedPreferences' -e 'pe
 
 → 结论：网盘业务层**没有**独立的 Cookie/Jar 持久化类；Cookie 由 `network.c` 通过 `___.____()` 回填（提供者实现未定位）→ **待确认**。
 
+### 4.5 客户端环境参数（T-206 索引）
+
+> 本节只做归位索引，不重复抄已完成的取证。完整审计见
+> `docs/evidence/provider-client-environment-template.md` §9.1。
+
+| 项 | 结论 | 来源 | 可信度 |
+|---|---|---|---|
+| User-Agent（形态一） | `netdisk;{等级};{encode(MODEL)};android-android;{encode(RELEASE)};{渠道};jointBridge;1.1.0;` | `classes15/sources/kd/_____.java:16-28` | 已验证 |
+| User-Agent（形态二） | `android_{RELEASE}_{MODEL}_bd-netdisk_{渠道}` | `classes15/sources/kd/_____.java:41-46` | 已验证 |
+| 渠道字段 | `ew.C_.c` / `ew.C_.d`，启动期由 `kd/______.java:41` 注入 | `classes2/sources/ew/C_.java:75-82` | 已验证 |
+| cuid | `CommonParam.getCUID(context)`；派生规则见 deep-dive §16 | `classes12/sources/yg0/C_.java:28` | 已验证 |
+| zid / sf_zid | 依赖闭源 native，只能取兜底值 | deep-dive §17 | 已验证（回退值）/ 待确认（真实值） |
+| di 40 字段 | 见 deep-dive §3 | `SapiDeviceInfo.java` | 已验证 |
+| hostDeviceId | 官方恒为 null | deep-dive §15 | 已验证 |
+| 网络环境 | 百度自家网络栈 + okhttp 公共参数拦截器，尚未逐项对照 TLS/ALPN | `classes14/sources/com/mars/united/netdisk/middle/platform/network/interceptor/CommonParametersInterceptor.java:138` | 待确认 |
+
+客户端环境审计状态：**审计中**。UA 已取证，其余按模板 1–6 节归位后即可标已审计。
+
+
 ---
 
 ## 5. 文件列表相关类/方法

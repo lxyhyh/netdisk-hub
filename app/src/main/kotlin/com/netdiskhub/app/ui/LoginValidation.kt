@@ -40,7 +40,7 @@ data class RemoteEntry(
 /** 错误分类到用户可读文案。用查表而不是十分支 when，避免圈复杂度超门禁。 */
 private val FIXED_MESSAGES: Map<ErrorKind, String> = mapOf(
     ErrorKind.AUTH_FAILED to "账号或密码不正确",
-    ErrorKind.HUMAN_VERIFICATION_REQUIRED to "该账号需要人机验证，请在官方客户端完成验证后再试",
+    ErrorKind.HUMAN_VERIFICATION_REQUIRED to "该账号需要人机验证，请在验证窗口中完成",
     ErrorKind.RATE_LIMITED to "请求过于频繁，请稍后重试",
     ErrorKind.NETWORK to "网络请求失败，请检查网络后重试",
     ErrorKind.NOT_FOUND to "远端路径不存在",

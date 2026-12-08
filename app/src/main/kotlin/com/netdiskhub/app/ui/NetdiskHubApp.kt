@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.netdiskhub.app.ui.verification.VerificationPanel
 
 /**
  * 应用根界面：未登录显示登录页，已登录显示目录页。
@@ -44,10 +45,18 @@ fun NetdiskHubApp(
     Surface(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
             NoticeBanner(state.notice, viewModel::clearNotice)
-            if (state.loggedIn) {
-                DirectoryScreen(state, viewModel, onRequestSave)
-            } else {
-                LoginScreen(state, viewModel)
+            when {
+                // 人机验证占满登录页：WebView 高度固定，叠在登录表单下面会撑出屏幕。
+                // 验证结束后要么已登录进目录页，要么回到登录页。
+                state.verificationVisible -> VerificationPanel(
+                    submitting = state.verificationSubmitting,
+                    error = state.verificationError,
+                    onSucceeded = viewModel::onVerificationSucceeded,
+                    onDismissed = viewModel::onVerificationDismissed,
+                    onFailed = viewModel::onVerificationFailed,
+                )
+                state.loggedIn -> DirectoryScreen(state, viewModel, onRequestSave)
+                else -> LoginScreen(state, viewModel)
             }
         }
     }

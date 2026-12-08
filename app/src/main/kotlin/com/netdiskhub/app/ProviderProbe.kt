@@ -33,7 +33,7 @@ internal object ProviderProbe {
     @Suppress("UNUSED_PARAMETER")
     fun exercise(providerId: String, localPath: String) {
         val client: NetdiskClient = try {
-            NetdiskClient(providerId)
+            NetdiskClient(providerId, null)
         } catch (error: NetdiskException) {
             // 未知 Provider 走统一错误类型，Kotlin 侧不需要知道任何协议细节。
             // describe() 里对变体做穷尽 when，任何一处变体或字段漂移都会编译失败。

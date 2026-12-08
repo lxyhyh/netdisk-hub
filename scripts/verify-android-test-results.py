@@ -15,7 +15,7 @@ import os
 import sys
 import xml.etree.ElementTree as ET
 
-EXPECTED_MIN = 33
+EXPECTED_MIN = 41
 
 T003 = [
     "t01_nativeLibrariesAreLoaded",
@@ -47,6 +47,16 @@ T202 = [
     "logoutReturnsToTheLoginScreenAndDropsTheListing",
 ]
 
+T206 = [
+    "t206_environmentReadsRealBuildValues",
+    "t206_machineNameIsGeneratedOnceAndReused",
+    "t206_machineNameEncodingMatchesTheOfficialAlgorithm",
+    "t206_malformedUuidIsRejectedWithoutEchoing",
+    "t206_fingerprintReachesRustAndMatchesTheOfficialFormula",
+    "t206_incompleteEnvironmentIsRejectedBeforeAnyRequest",
+    "t206_mockProvidersDoNotNeedAnEnvironment",
+    "t206_captchaPageUsesTheOfficialAppIdAndLanguage",
+]
 T103 = [
     "providersAreListedGenerically",
     "sameCallShapeWorksForBothProviders",
@@ -110,7 +120,7 @@ def main() -> int:
         print("::error::只跑了 %d 条用例，少于预期的 %d 条" % (tests, EXPECTED_MIN))
         rc = 1
 
-    missing = [name for name in (T003 + T103 + T201B + T202) if name not in names]
+    missing = [name for name in (T003 + T103 + T201B + T202 + T206) if name not in names]
     if missing:
         print("::error::缺少这些用例的结果: %s" % ", ".join(missing))
         rc = 1

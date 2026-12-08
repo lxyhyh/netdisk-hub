@@ -172,11 +172,18 @@ jobs:
           #     它的取值/分支/格式化逻辑已经全部搬到 LoginValidation、DirectoryTrail、
           #     ByteSize、EntryDisplay、AppUiState、AppController 等可测文件里，
           #     那些文件仍然在门禁内并被单测覆盖。
+          #   - VerificationPanelKt：同样是 @Composable，人机验证面板的 UI 树。
+          #     解析、语言映射、状态机分别落在 CaptchaResult、CaptchaLanguage、
+          #     AppController 里，那些文件仍在门禁内。
+          #   - TencentCaptchaView：WebView 子类，构造依赖 Android 框架，
+          #     宿主机 JVM 无法实例化，覆盖率恒 0。
           python3 scripts/tool-compat/crap_from_jacoco.py /tmp/quality/jacoco-report.xml \
             --threshold 6 \
             --include com.netdiskhub.app \
             --exclude com.netdiskhub.app.ProviderProbe \
             --exclude com.netdiskhub.app.ui.NetdiskHubAppKt \
+            --exclude com.netdiskhub.app.ui.verification.VerificationPanelKt \
+            --exclude com.netdiskhub.app.ui.verification.TencentCaptchaView \
             --top 20 --json /tmp/quality/kotlin-crap.json | tee /tmp/quality/kotlin-crap.txt
 
       - name: Collect android quality reports

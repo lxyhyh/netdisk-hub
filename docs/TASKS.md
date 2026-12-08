@@ -1,6 +1,6 @@
 # 任务卡（TASKS）
 
-- 最后更新：2026-12-03（**T-202 完成**：坚果云 Android 端到端切片落地 —— Compose 登录页 / 目录页（含分页、刷新、返回上级）/ SAF 下载链路 / ViewModel 会话管理；`build` run `47004358803` 33 条仪器测试全绿，`quality-gate` run `47006206287` 两 job 全绿。**仍未登录真实账号、未发出任何真实坚果云请求**。<br>此前：2026-11-30（**T-201b 完成**：生产 HTTP 传输层（ureq 3.5.2，ADR-006 已批准）已接入 `send_file` / `download_to`，仅 HTTPS、证书校验恒定开启、不跟随重定向、不使用环境代理、六段超时全配置、元数据体 8 MiB / 错误体 8 KiB 上限；回环 HTTPS 测试覆盖任务书第十项十点；Rust 172 条测试与 25 条仪器测试在 CI 全绿，CRAP 333 个函数 0 超标。**仍未发出任何真实坚果云请求**。<br>此前：2026-11-29（**T-201b 阶段三 / 四完成**：HTTP 传输层已改为流式接口（`send_file` / `download_to`），上传不再整文件进内存；坚果云已注册进 `provider_ids()` 与 `NetdiskClient::new`，构造与枚举不触网；生产 ureq 传输层仍待 ADR-006 批准，当前以 `UnavailableTransport` 占位并在登录时明确返回 `Network`。<br>此前：2026-11-29（**MVP 正式锁定**：T-005R 的 Go 判定获用户批准，MVP 锁定坚果云（第一家）+ 百度网盘（第二家），`docs/SCOPE.md` §4.1 已落定；百度登录路径按 A/B/C 分档校正——A 尚不具备完整独立实现条件、B 仍需攻关、C 为优先实现路径；新增 **T-201b 坚果云生产 HTTP 传输层**任务卡，ADR-006 提案待批准，未新增任何 HTTP 客户端依赖。<br>此前：2026-11-28（**T-003 / T-103 完成**：仪器测试在 CI 真实跑通 —— `build` run 46150707856 于 API 36 模拟器上 22 条用例全绿（T-003 十项 + T-103 十二项），APK 产物已下载核验；期间记录 android-37 镜像 RegionSampling 崩溃与三条测试自身缺陷的修复。<br>此前：2026-11-28（**T-101 / T-102 完成**：统一 Provider 接口（模型 / 认证输入 / 不透明会话 / 十类统一错误 / 九项操作 / UniFFI 句柄导出）与两个行为不同的 MockProvider 已落地，Rust 单元测试 12 个全绿（含同一套契约测试对两个实现各跑一遍），CI 新增 Rust 测试步骤且 Android 构建与双 ABI 检查未受影响。<br>此前：2026-11-28（**T-006 最终一致性校正完成**：`t_cuid`/`t_appname` 字段来源更正（索引 38/39 曾写反）、`i()` 已确认进入最终请求、`sf_zid` 七分支与 62 位常量已闭环、验证码 WebView 与坚果云 R27 统一口径并新增「A 密码路径同样存在 50052 挑战分支」；三路径档位不变（A 可行 / B 需攻关 / C 可行）；T-005 历史 No-Go 未改写、MVP 未锁定、未启动阶段 2。<br>此前：2026-11-28（**T-006 补充收口完成**：`libbaiduprotect_sec.so` 已闭环、短信发码已取证但 **B 路径降级为「需攻关」**、扫码 `hostDeviceId` 已闭环为「官方不生成」、`cuid` 官方算法已定位；百度整体仍判「原生登录可行」但成立路径收窄为 A/C；T-005 历史 No-Go 未改写、MVP 未锁定。<br>此前：2026-11-28（T-006 完成：百度改判「原生登录可行（静态可行，动态未验证）」，硬准入数量 1 → 2；T-005 的历史 No-Go 结论未改写、MVP 未锁定；此前 T-002c / T-002d / T-005 完成、T-002e 第 3 轮已归档）
+- 最后更新：2026-12-09（**T-206 代码落地**：公共运行环境与 Provider 专有画像分两层，`ClientEnv` 经 UniFFI 从 Android 传进 Rust；坚果云 UA / Accept-Language / machine_name / Authorization 全部改为按真实环境与官方协议生成，`android` / `netdiskhub` / `0.0.0` 三个占位值与固定机器标识已从生产路径删除；官方同款腾讯验证码 H5 已内嵌，ticket / randstr 交回原生登录。**CI 未跑、真实服务端未验证**）<br>此前：2026-11-30（**T-201b 完成**：生产 HTTP 传输层（ureq 3.5.2，ADR-006 已批准）已接入 `send_file` / `download_to`，仅 HTTPS、证书校验恒定开启、不跟随重定向、不使用环境代理、六段超时全配置、元数据体 8 MiB / 错误体 8 KiB 上限；回环 HTTPS 测试覆盖任务书第十项十点；Rust 172 条测试与 25 条仪器测试在 CI 全绿，CRAP 333 个函数 0 超标。**仍未发出任何真实坚果云请求**。<br>此前：2026-11-29（**T-201b 阶段三 / 四完成**：HTTP 传输层已改为流式接口（`send_file` / `download_to`），上传不再整文件进内存；坚果云已注册进 `provider_ids()` 与 `NetdiskClient::new`，构造与枚举不触网；生产 ureq 传输层仍待 ADR-006 批准，当前以 `UnavailableTransport` 占位并在登录时明确返回 `Network`。<br>此前：2026-11-29（**MVP 正式锁定**：T-005R 的 Go 判定获用户批准，MVP 锁定坚果云（第一家）+ 百度网盘（第二家），`docs/SCOPE.md` §4.1 已落定；百度登录路径按 A/B/C 分档校正——A 尚不具备完整独立实现条件、B 仍需攻关、C 为优先实现路径；新增 **T-201b 坚果云生产 HTTP 传输层**任务卡，ADR-006 提案待批准，未新增任何 HTTP 客户端依赖。<br>此前：2026-11-28（**T-003 / T-103 完成**：仪器测试在 CI 真实跑通 —— `build` run 46150707856 于 API 36 模拟器上 22 条用例全绿（T-003 十项 + T-103 十二项），APK 产物已下载核验；期间记录 android-37 镜像 RegionSampling 崩溃与三条测试自身缺陷的修复。<br>此前：2026-11-28（**T-101 / T-102 完成**：统一 Provider 接口（模型 / 认证输入 / 不透明会话 / 十类统一错误 / 九项操作 / UniFFI 句柄导出）与两个行为不同的 MockProvider 已落地，Rust 单元测试 12 个全绿（含同一套契约测试对两个实现各跑一遍），CI 新增 Rust 测试步骤且 Android 构建与双 ABI 检查未受影响。<br>此前：2026-11-28（**T-006 最终一致性校正完成**：`t_cuid`/`t_appname` 字段来源更正（索引 38/39 曾写反）、`i()` 已确认进入最终请求、`sf_zid` 七分支与 62 位常量已闭环、验证码 WebView 与坚果云 R27 统一口径并新增「A 密码路径同样存在 50052 挑战分支」；三路径档位不变（A 可行 / B 需攻关 / C 可行）；T-005 历史 No-Go 未改写、MVP 未锁定、未启动阶段 2。<br>此前：2026-11-28（**T-006 补充收口完成**：`libbaiduprotect_sec.so` 已闭环、短信发码已取证但 **B 路径降级为「需攻关」**、扫码 `hostDeviceId` 已闭环为「官方不生成」、`cuid` 官方算法已定位；百度整体仍判「原生登录可行」但成立路径收窄为 A/C；T-005 历史 No-Go 未改写、MVP 未锁定。<br>此前：2026-11-28（T-006 完成：百度改判「原生登录可行（静态可行，动态未验证）」，硬准入数量 1 → 2；T-005 的历史 No-Go 结论未改写、MVP 未锁定；此前 T-002c / T-002d / T-005 完成、T-002e 第 3 轮已归档）
 - 一个任务一节
 
 ## 编号索引
@@ -25,6 +25,8 @@
 | T-201 | 坚果云原生登录与文件操作离线实现 | 2 | **离线实现完成，未注册进 Provider 列表** |
 | T-201b | 坚果云生产 HTTP 传输层（ADR-006 + 流式传输 + 注册 Provider） | 2 | **已完成**（四阶段全部落地：ADR 已批准、ureq 传输层已接入、流式已完成、Provider 已注册） |
 | T-202 | 坚果云 Android 端到端功能切片（登录 / 目录浏览 / 下载） | 2 | **已完成**（登录页 + 目录页 + SAF 下载 + 会话管理全部落地，33 条仪器测试在 CI 全绿） |
+| T-203 | 坚果云文件上传（含分片） | 2 | **进行中**（工作 A 已完成；工作 B 取证已完成并判 A；工作 C 依赖 T-202 真实设备验收） |
+| T-206 | 官方 Android 客户端环境复刻与跨网盘风控适配 | 2 | **代码已落地，待 CI 与真机验证**（Rust 侧环境传递 / 画像 / 安装标识 / 验证码续接已完成；Kotlin 侧环境注入与验证码面板已完成；真实服务端未验证） |
 
 **编号规则**
 
@@ -2073,6 +2075,337 @@ query 带 `sndId` / `sndMagic` / `path` / `list=true` / 可选 `etag` / 可选 `
 - 服务端是否接受本项目构造的登录与文件请求**未验证**。
 
 ---
+## T-203（阶段2）：坚果云文件上传（含分片）
+
+- 状态：**进行中** —— 工作 A 已完成（2026-12-03）、工作 B 取证已完成并判 A（2026-12-08，见 `docs/evidence/nutstore-upload-deep-dive.md`）；工作 C 及之后等待 T-202 真实设备验收
+- 阶段：2
+- 依赖：T-202（真实服务端验收）、T-201b（已完成）
+- 性质：**协议证据补齐 + 实现**。不是纯编码任务。
+
+### 目标
+
+让用户能把手机上的文件上传到坚果云，并在上传失败时得到明确结论。必须同时产出两类东西：
+
+1. **协议证据**：分片上传到底存不存在、服务端是否接受普通上传之外的分片路径——静态证据 + 动态验证计划。
+2. **可用功能**：至少把「普通上传」在真机上跑通；分片上传只有在证据成立时才实现，不成立就明确记录为「不实现」并写原因。
+
+**非目标**：不做多线程并发 upload、不做秒传（hash 预检）、不做覆盖上传（除非 pup=1 语义被证实）、不做断点续传（除非 Range 语义被证实）。
+
+### 起点：当前代码事实（已验证，实现前必须先读）
+
+| 项 | 现状 | 证据位置 |
+|---|---|---|
+| 普通上传 | 已实现，裸字节流 `POST /mcmd/uploadFile` | `rust/core/src/nutstore_files.rs:436-458`（`upload_request`）、`nutstore_backend.rs:309-341` |
+| 上传大小上限 | `524_288_000` 字节（即 **500 MiB**，1 MiB = 1048576 B），超限返回 `InvalidArgument` | `nutstore_files.rs:37`（`MAX_UPLOAD_BYTES`）、`local_file.rs:197-213`（`payload_size`） |
+| 流式上传 | 已实现，`File` 直交 `ureq`，`Content-Length` 由元数据推导 | `ureq_transport.rs`（`send_file`）、ADR-006 §8 |
+| 上传成功判定 | `status == 200` 才 `parse_stat`，否则错误映射 | `nutstore_files.rs:448-458`（`parse_upload`） |
+| `overwrite=true` | **任何请求前**返回 `Unsupported`（「覆盖上传依赖尚未确认的 pup=1 语义」） | `nutstore_backend.rs:316-321` |
+| `resume_from>0`（download） | **任何请求前**返回 `Unsupported`（「Range 续传是否被服务端接受尚未确认」） | `nutstore_backend.rs:276-281` |
+| `resume_from>0`（upload） | 起点状态为「未检查，被静默忽略」；**已由工作 A 修复**，现在与 download 对称，在任何请求前返回 `Unsupported` | `nutstore_backend.rs:324-329` |
+| 进度反馈 | **不存在**。`TransferOpts` 只有 `overwrite`/`resume_from`；`TransferReport` 只有 `bytes`/`resumed_from` | `rust/core/src/model.rs:171-187` |
+| 分片接口 | `checkBlockV1`/`checkBlockListV1`/`storeBlockV1`/`storeBlockListV1`/`writeObjectMetaV1` 在 `NutstoreApi.java` 有声明，**全仓 0 调用点** | `docs/evidence/index-坚果云.md` §「未启用的分片上传」；`reverse/nutstore/sources/sources/nutstore/android/v2/data/remote/api/NutstoreApi.java` |
+
+### 工作分解
+
+#### 工作 A：先修既有缺口（不依赖真实设备，可立即做）——**已完成（2026-12-03）**
+
+1. `upload` 增加与 `download` 对称的 `resume_from > 0` 防护：在**任何请求之前**返回 `Unsupported`，文案说明「上传的断点续传依赖尚未确认的分片协议」。
+   验收：`upload(resume_from=1)` 返回 `Unsupported` 而不是发请求；`TransferReport.resumed_from` 不再有「静默返回 0」的第二条路径。
+2. 加回归测试，断言「被拒绝发生在 `transport.send_file` 之前」。
+
+> 这两条不扩大功能，只是让两个方向的语义一致。可在 T-202 真机验收前完成。
+
+#### 工作 B：分片上传协议证据补齐 —— **已完成（2026-12-08），判定 A**
+
+证据来源只允许三种：①`reverse/nutstore/sources/`（已反编译，覆盖率 100%）②`docs/evidence/index-坚果云.md` ③动态验证（需用户授权）。**不得**参考其他客户端、网页端、第三方 SDK 的实现来「补全」协议。
+
+必须回答的问题，每个都要写「已验证 / 推测 / 待确认」并带 `文件:行号`：
+
+| # | 问题 | 判据 |
+|---|---|---|
+| 1 | 五个分片接口真的是死代码吗？有无反射 / 动态代理 / `Method.invoke` 调用点？ | 搜索 `checkBlock`/`storeBlock`/`writeObjectMeta` 的字符串常量、反射调用、`Retrofit` 动态接口构造 |
+| 2 | 死代码是「从未启用」还是「被 feature flag 关闭」？ | 找同名 feature flag / 开关常量 / 服务端下发开关 |
+| 3 | 500 MiB 上限是客户端硬限还是服务端限制？ | `delegate/xa.java:537` 等四处的上下文；是否有服务端返回的错误码与之对应 |
+| 4 | 超过 500 MiB 的文件官方客户端怎么办？ | 是否有「大文件走别的通道」的分支（P2P、离线下载、桌面端提示） |
+| 5 | `storeBlock` 的 `metrics_name` Query 参数具体值是什么？ | `NutstoreApi.java` 里该参数是常量引用 `com.bytedance.applog.aggregation.MetricsSQLiteCacheKt.METRICS_NAME`，需反查实际字符串 |
+| 6 | `writeObjectMetaV1` 的 body 结构（`HashMap<String,Object>`）有哪些键？ | 找构造该 map 的调用点（若无调用点则记「无证据」） |
+
+**产出**：`docs/evidence/nutstore-upload-deep-dive.md`，结论三选一：
+
+- **A 分片协议存在且可复刻** → 进入工作 D
+- **B 分片协议存在但不可复刻**（如密钥/native/服务端开关） → **不实现**，写明阻断点
+- **C 分片协议不存在或从未启用** → **不实现**，把 500 MiB 上限写成明确的用户可见限制
+
+三种结论都必须给出。**不允许**因为「接口声明存在」就判 A。
+
+#### 工作 C：普通上传的端到端打通（依赖 T-202 真机验收）
+
+1. Provider 层：确认 `upload` 在真实会话下可用（当前只被 Mock 与离线测试覆盖）。
+2. Kotlin 层：`ProviderGateway` 增加 `upload`（当前只暴露 5 个操作，upload 不在界面可达面）。
+3. 界面：目录页增加「上传」入口 → `ACTION_OPEN_DOCUMENT` 选本地文件 → 上传到当前目录 → 进度 → 完成/失败提示。
+4. 上传目标若已存在：按 `AlreadyExists` 明确提示，**不自动覆盖**（`overwrite` 仍为 Unsupported）。
+
+#### 工作 D：分片上传实现（仅当工作 B 判 A）
+
+- 分片大小、并发数、重试策略**全部以证据为准**，不得凭经验取值。
+- 必须先写 ADR（新增能力，属架构扩展）。
+- 若工作 B 判 B 或 C，本工作**整段跳过**，并在 TASKS.md 写明「不实现 + 原因 + 证据」——不得留空，也不得标「已完成」。
+
+#### 工作 E：进度反馈
+
+**问题**：`ProviderBackend` trait 的 `upload`/`download` 是同步返回 `TransferReport` 的，没有回调位置。加进度需要改 trait 签名，属架构变更。
+
+两个方案，**必须在实现前选定并在 ADR 里写明理由**：
+
+| 方案 | 做法 | 代价 |
+|---|---|---|
+| E1 | `TransferOpts` 增 `progress: Option<Arc<dyn TransferProgress>>`，trait 签名不变，实现里按块回调 | UniFFI 需要把 trait 导出成 callback interface；Kotlin 侧实现回调；所有 Provider 都要接受这个字段 |
+| E2 | 不改 trait，`TransferReport` 增 `chunks: u64`，进度只在完成后可见；UI 只显示「上传中」不定进度 | 界面无法显示百分比，但零架构变更 |
+
+**默认取 E2**（最小改动、零 UniFFI 变更）；E1 只有在用户明确要求百分比进度时才走 ADR。
+
+> **E2 的 `chunks` 不是实时上传进度。** 它是完成之后才知道的分片数，界面在传输过程中
+> 拿不到任何中间值。因此本任务交付的界面**只允许使用不确定进度状态**（「上传中」+
+> 不可点的取消），**不得**基于 `chunks` 伪造百分比进度条。真实的百分比进度需要
+> 传输过程中把已写字节回调给 Kotlin，那是 E1 的范围，必须另行评估架构影响并写 ADR。
+
+#### 工作 E2：SAF 上传来源（UploadSource）设计
+
+下载方向已有 `SaveTarget`（`Uri` → `ContentResolver` → `OutputStream`）。上传方向需要对称的抽象：
+
+```
+Android Uri
+  → ContentResolver.openInputStream(uri)
+  → 复制到应用私有缓存临时文件（context.cacheDir/uploads/）
+  → 把该临时文件的绝对路径交给 Rust（Rust 只接受本地 Path）
+  → 上传结束后删除临时文件
+```
+
+**为什么必须先落临时文件**：Rust 侧的 `upload(session, from: &Path, to, options)` 只接受本地文件路径，
+`ureq` 的流式上传也要求 `File`；SAF 的 `Uri` 无法直接映射成 Rust 可用的文件句柄，
+而把整个文件读进内存会违反 ADR-006 的流式约束。
+
+**抽象**：Kotlin 侧新增 `interface UploadSource { fun materialize(cacheDir: File): File; fun cleanup() }`，
+`UriUploadSource` 是唯一实现。`AppController` 只认 `UploadSource`，不认识 `Uri`——与 `SaveTarget` 同一条纪律。
+
+**必须处理的边界**：
+
+| 情况 | 行为 |
+|---|---|
+| 用户选的文件超过 500 MiB | 复制前用 `ContentResolver` 元数据判断，直接提示超限，不复制 |
+| 复制中途失败（空间不足 / Uri 失效） | 提示失败，清理已写的临时文件 |
+| 上传成功后 | 删除临时文件；失败同样删除，不残留 |
+| `Uri` 授权失效（进程重启后） | 明确报错，不静默重试 |
+
+> 本任务是 T-203 的工作 C 才落地界面；这里只把设计写进任务卡，**不写实现代码**。
+
+#### 工作 E3：取消与资源释放语义
+
+**不得假设 `Executor.shutdown()` 会中断正在运行的上传。** Java 的 `shutdown()` 只是拒绝新任务，
+已经在跑的任务会继续跑到结束；`shutdownNow()` 也只对响应中断的代码有效，`ureq` 的同步上传不会检查中断标志。
+
+因此本任务明确下列语义：
+
+| 场景 | 语义 |
+|---|---|
+| 用户点「取消上传」 | **不中断已发出的请求**，只把本次上传标记为「已放弃」，界面回到可操作状态；后台任务仍会跑完，结果被丢弃 |
+| ViewModel 销毁 / 用户退出登录 | 同上：先解绑会话，让后台任务自然结束；**不等待**、**不阻塞** 主线程 |
+| 临时文件 | 由后台任务在结束时删除；若进程被杀导致残留，下次启动时清理 `cacheDir/uploads/` 下的孤儿文件 |
+| 会话释放 | 上传进行中不关闭会话；会话关闭发生在上传任务结束之后（与 `AppController.close` 的既有顺序一致） |
+| Rust 侧 | 不实现真正的取消能力。若要支持真取消，需要把 `ureq` 换成可中断的传输或加超时中断，属架构变更，必须 ADR |
+
+> 结论：**本任务的「取消」是界面层放弃，不是传输层中断**。这一点必须写进界面提示文案，不能对用户承诺「已停止上传」。
+
+#### 工作 E4：界面可达操作边界
+
+当前 `ProviderGateway` 只暴露 5 个操作：`providers` / `openSession` / `closeSession` / `listFiles` / `download`。
+`upload` / `remove` / `rename` / `mkdir` / `stat` / `quota` 在 Rust 侧已实现，但**界面不可达**。
+
+工作 C 增加 `upload` 时必须同时：
+
+1. 在 `ProviderGateway` 增加 `upload(handle, source: UploadSource, remotePath, opts)`；
+2. 在 `AppUiState` 增加上传中状态（当前目录 + 文件名，**不含进度百分比**）；
+3. 在界面增加「上传」入口（目录页内的明确按钮，**不做手势**）；
+4. 在任务卡与 CHANGELOG 写明「界面可达操作由 5 项扩为 6 项」，后续 `remove` / `rename` / `mkdir` 仍不可达。
+
+> 不得一次把六个操作全部接进界面——每次只扩一个，并单独验收。
+
+### 服务端协议证据要求
+
+每条写入文档的协议事实必须满足：
+
+1. 带 `文件:行号`，路径从仓库根开始写全（例：`reverse/nutstore/sources/sources/nutstore/android/v2/data/remote/api/NutstoreApi.java:22`）。
+2. 可信度只能标 **已验证 / 推测 / 待确认**；「已验证」只表示 **APK 静态代码里存在**，**不代表服务端行为已验证**。这一点要写在文档开头。
+3. 「未发现」必须写搜索方式（`grep` 命令或 `grep -rn` 的范围）。
+4. 分片相关的一切字段名、参数名、错误码，**没有证据就写「待确认」，不得按其他客户端推测**。
+5. 禁止写入任何真实 token / cookie / 账号 / 手机号 / 密钥值；只写来源定位。
+
+### 测试要求
+
+| 类型 | 要求 | 门禁 |
+|---|---|---|
+| Rust 单测 | 新增：`resume_from` 防护、`parse_upload` 错误映射、`payload_size` 边界（0 字节 / 恰好 500 MiB / 500 MiB+1）、上传成功与失败路径。每条都要能在**无网络**下跑 | `rust` workflow + `quality-gate` rust job，`passed` 数上调 |
+| Rust 回环集成测试 | 复用 `rust/core/tests/ureq_transport_loopback.rs` 的本地 HTTPS 服务：断言上传大文件是流式读、`Content-Length` 正确、失败不残留半成品 | 同上 |
+| JVM 单测 | 上传状态机的：文件名冲突、本地文件不存在、上传中重复点击、上传失败后清理、进度文案 | `test` workflow + `quality-gate` android job，`MIN_TESTS` 上调 |
+| Android 仪器测试 | 走 `mock-alpha`：上传成功、上传失败、目标已存在、上传中退出。**不得连真实网盘** | `build` workflow（`EXPECTED_MIN` 上调） |
+| CRAP | Rust 与 Kotlin 两侧新增函数 **≤ 6**，与现有门禁一致 | `quality-gate` `cargo crap` / `crap_from_jacoco.py` |
+| 变异测试 | **阶段 2 要求：核心模块 ≥ 90%，存活体必须 triage**（见 `docs/ARCHITECTURE.md:172-173`）。T-203 只要求对**新增的上传路径**做到，历史代码不追溯 | 需在 `quality-gate` 里接入 `cargo-mutants` 与 pitest 到上传相关文件；若判定成本过高，写 ADR 说明延期理由**并获批** |
+
+**本地不跑任何构建**（AGENTS.md 第 10 条）。所有验证以 CI 结果为准。
+
+### 依赖关系
+
+| 关系 | 说明 |
+|---|---|
+| **T-203 工作 C 依赖 T-202 真机验收** | 如果 T-202 的真实登录在服务端被拒（`Authorization` 组合 / `machine_name` 不被接受），上传根本走不到；此时 T-203 停在「工作 A + 工作 B」，不得开始 C |
+| 工作 A / B 不依赖真机 | 纯静态证据与代码对称性修补，现在就能做 |
+| 工作 D 依赖工作 B 判 A | 并且需要 ADR 批准 |
+| 工作 E 若选 E1 | 需要 ADR 批准（架构变更） |
+
+**可提前进行的工作**：工作 A（对称防护）、工作 B（协议证据）、工作 B 产出的文档、以及它们各自的测试。
+
+### 验收标准
+
+1. `docs/evidence/nutstore-upload-deep-dive.md` 存在，六个问题逐个有结论 + 证据。
+2. 分片结论三选一明确，且**不因为接口声明存在就判「可复刻」**。
+3. `upload(resume_from>0)` 在任何请求前返回 `Unsupported`，有测试断言「未调用 `send_file`」。
+4. `upload(overwrite=true)` 行为不变（仍 `Unsupported`），除非 pup=1 语义被动态验证证实并写进 ADR。
+5. 普通上传在真实设备上**由用户手动触发**跑通一次，或明确记录失败原因（协议 / 服务端 / 客户端）。
+6. 上传失败时用户能看到可读错误，不出现 `NetdiskException` 原文或堆栈。
+7. 上传目标已存在时提示「已存在」，不静默覆盖。
+8. 进度反馈按选定方案落地（默认 E2：不定进度，但状态明确）。
+9. 资源释放：上传中途退出或 ViewModel 销毁时，本地文件句柄关闭、临时文件清理、会话不被误关。
+9a. SAF 上传来源按 E2 节的设计落地：`UploadSource` 抽象存在、`Uri` 不出现在 `AppController` 签名里、临时文件在成功与失败两条路径上都被删除。
+9b. 取消语义与 E3 节一致：界面上的「取消」只放弃结果，不声称已停止传输；**不得**在文案里写「已停止上传」。
+9c. 界面可达操作由 5 项扩为 6 项（新增 `upload`），其余 `remove` / `rename` / `mkdir` / `stat` / `quota` 仍不可达；CHANGELOG 写明扩边界。
+10. CI 全绿：`rust` / `test` / `build` / `quality-gate` 四个 workflow。
+11. 若分片判 B/C，「不实现」结论与原因写进 `docs/TASKS.md`，任务状态标「已完成（分片不实现）」，**不得标成「已完成」而隐藏缺口**。
+
+### 约束
+
+- 不修改既有架构决策（`ProviderBackend` trait、UniFFI 深接口、ADR-001~006）。
+- 不新增依赖，除非走 ADR。
+- 不假设服务端接受 `pup=1`、Range、分片任一语义。
+- 不登录真实账号做自动化测试；真实请求只能由用户在设备上手动触发。
+- 不把密码 / token / cookie 写入日志、文件、测试报告。
+- 本地不编译、不跑测试，一律以 CI 为准。
+
+### 打回条件
+
+- 把「接口声明存在」直接写成「分片协议已还原」。
+- 在没有任何服务端证据的情况下实现 `pup=1` 或 Range。
+- 用其他网盘 / 网页端 / 第三方 SDK 的实现补全坚果云协议。
+- 声称「本地测试通过」。
+- 分片判 B/C 却把任务标成完整「已完成」。
+- 为了 CRAP 数字过度拆分函数（用户规则：质量门禁必须与实际可维护性一起考虑）。
+
+---
+## T-206（阶段2）：官方 Android 客户端环境复刻与跨网盘风控适配
+
+- 阶段：2
+- 状态：**进行中 —— 代码已落地，待 CI 与真机验证**（2026-12-09）
+- 依赖：T-201b（生产 HTTP 传输层）、T-202（Android 端到端切片）
+- 关联：`docs/evidence/provider-client-environment-template.md`（新建）、`docs/RISKS.md` R27
+
+### 目标
+
+把客户端的运行环境、设备标识、请求参数、请求顺序与登录流程按官方 Android 客户端的真实行为复刻，减少服务端因「客户端环境不一致」产生的异常识别、验证码与登录失败。同时建立跨网盘统一的环境审计机制，避免后续 Provider 重复踩同一批坑。
+
+### 非目标
+
+- 不实现百度 / 天翼 / 夸克 / 阿里 / 123 的生产协议代码。
+- 不接管 T-203 的上传改造（工作 C、E2、E3 仍单独管理）。
+- 不改 T-202 已完成的 UI 功能。
+- 不引入任何新依赖（WebView / SharedPreferences / UUID / Build 都是系统能力）。
+- 不做 TLS 指纹伪装，不替换 HTTP 客户端。
+
+### 起点代码事实（改动前的真实状态）
+
+| 项 | 改动前 | 问题 |
+|---|---|---|
+| 坚果云 UA | `NutstoreApp-Android-android-netdiskhub-0.0.0` | 三段占位值，官方是 `NutstoreApp-Android-{RELEASE}-{MODEL}-4.26.5` |
+| Accept-Language | 无条件 `zh_CN` | 官方按系统 Locale 二分（含 zh → zh_CN，否则 en_US） |
+| machine_name | 固定 `netdiskhub-android` | 官方是 `Base64(UUID 16 字节)`，24 字符带 `==`，登录成功时生成并持久化 |
+| 设备环境 | Rust 内硬编码默认值 | Android 真实 Build / Locale / 时区没有传到 Rust |
+| 人机验证 | 直接返回 `HumanVerificationRequired` 报错 | 官方弹官方同款腾讯验证码 H5，把 ticket / randstr 交回原生登录 |
+
+### 工作分解与完成情况
+
+| 工作 | 内容 | 状态 |
+|---|---|---|
+| A | 修复坚果云 UA，改用真实 Build + 官方 4.26.5 | **代码已落地** |
+| B | Android → Kotlin → UniFFI → Rust 的运行环境传递 | **代码已落地** |
+| C | 修复 machine_name：定位官方算法并复刻 | **代码已落地** |
+| D | 修复 Accept-Language 与系统环境参数 | **代码已落地** |
+| E | 逐请求对比官方 HTTP 环境（Header / Query / Body / 网络） | **静态核对完成，网络层差异标「无法静态比较」** |
+| F | 官方验证码交互流程与结果回传 | **代码已落地** |
+| G | 复核 Authorization 与其他协议参数 | **静态复核完成，与现实现一致** |
+| H | 建立跨网盘环境审计模板并整理百度等已有证据 | **模板已建，百度已索引，其余标待审计** |
+| I | 把环境审计写进 Provider 准入规则 | **已写入 AGENTS.md 第 13 条** |
+| J | 架构与代码实现要求（公共环境 / Provider 画像分层） | **代码已落地** |
+
+### 代码落地清单
+
+Rust（`rust/core/src/`）：
+
+- 新增 `client_env.rs`：`ClientEnv` UniFFI Record（os_release / sdk_int / device_model / device_manufacturer / device_brand / locale_language / locale_country / time_zone / machine_name），`validate()` 必填字段空缺即 `InvalidArgument`，`accept_language()` 做 zh 前缀二分。
+- 新增 `nutstore_profile.rs`：`OFFICIAL_VERSION_NAME = "4.26.5"`、`OFFICIAL_VERSION_CODE = 174`，`NutstoreProfile::from_env()` 用真实环境拼 UA，不再有 `android` / `netdiskhub` / `0.0.0` 占位路径。
+- 新增 `nutstore_identity.rs`：`machine_name_from_uuid()` 复刻官方 `Base64(大端 16 字节 UUID)`，畸形 UUID 拒绝且不回显原文。
+- `nutstore_auth.rs` / `nutstore_backend.rs`：三个字段合并为 `profile: NutstoreProfile`，删除 `DEFAULT_MACHINE_NAME` 与三个 UA 占位常量及全部 setter；`NutstoreBackend::new(transport, profile)`。
+- `model.rs`：新增 `HumanChallenge { ticket, token }` 与 `ClientFingerprint { user_agent, accept_language }`。
+- `provider.rs`：`connect_with_challenge()` 默认实现返回 `Unsupported`，只有真正支持人机验证的 Provider 覆盖。
+- `nutstore_wire.rs`：`CaptchaTicket::from_challenge()`，并把 `push_captcha` 拆成「custom_ticket 一组」与「ticket / randstr」两段，对齐官方挑战后只带后两项。
+- `ffi.rs`：`NetdiskClient::new(providerId, env: ClientEnv?)`、`connectWithChallenge`、顶层 `providerInfo(id)`（枚举不需要环境）、`machineNameFromUuid`、`clientFingerprint(providerId, env)`。
+
+Kotlin（`app/src/main/kotlin/com/netdiskhub/app/`）：
+
+- 新增 `platform/ClientEnvironment.kt`：从 `android.os.Build` / `Locale` / `TimeZone` 读真实值；machine_name 存 SharedPreferences（安装级、全账号共用、不每请求重算），缺失时用 `machineNameFromUuid(UUID.randomUUID())` 生成；`resolveMachineName()` 抽成纯函数以便宿主机单测。
+- 新增 `ui/verification/`：`CaptchaResult.kt`（解析 ret / ticket / randstr）、`CaptchaLanguage.kt`（appid `2052433447`、三分支语言）、`TencentCaptchaView.kt`（WebView，`jsBridge` 桥，禁 file/content 访问、不设 CookieManager）、`VerificationPanel.kt`（Compose 面板）。
+- 新增 `app/src/main/assets/TencentCaptchaH5.html`：与官方 APK 内同一份页面（1522 B，sha256 `f1ed80a04165f0b675250fc5ef9acdd158bbae7bbd508d827956def9bfb0068d`）。
+- `ProviderUseCases`：构造接收 `ClientEnv?`，`providers()` 改用顶层 `providerInfo()`（枚举不依赖环境），新增 `openSessionWithChallenge()`。
+- `ProviderGateway` / `UseCaseProviderGateway`：新增 `openSessionWithChallenge`。
+- `AppController`：新增 `pendingChallenge`（密码只留在私有字段，不进 UI 状态、不落盘、不打日志）、`onVerificationSucceeded/Dismissed/Failed`、`performChallengeLogin`；取消验证不重试登录。
+- `AppViewModel.Factory`：构造时读一次环境并注入 `ProviderUseCases(env)`。
+- `LoginValidation`：人机验证文案改为「该账号需要人机验证，请在验证窗口中完成」。
+
+### 安全边界
+
+- WebView 只承载官方同一份验证页面，不设 CookieManager、不读写 cookie、不注入账号密码或 token，一次交互后 destroy。
+- 密码只存在于 `AppController` 的私有字段，验证结束即清空，不进 `AppUiState`、不落盘、不打日志。
+- 不在 CI 里发起任何真实坚果云请求；仪器测试只断言 info / 枚举 / 扫码被拒，不做密码登录。
+- 设备环境缺失必须让客户端创建失败，不回落占位值。
+
+### 验收标准
+
+- [x] 生产 UA 使用官方公式与真实设备参数，`android` / `netdiskhub` / `0.0.0` 不出现在生产路径。
+- [x] Android 真实环境经 Kotlin → UniFFI → Rust 完整传递，缺字段即失败。
+- [x] 官方客户端版本经 APK 确认（4.26.5 / 174）。
+- [x] machine_name 的生成、持久化、生命周期有静态证据并已复刻。
+- [x] Accept-Language 按官方二分规则生成。
+- [x] Authorization 与官方请求链一致（复核未发现偏差）。
+- [x] 官方验证码交互能把 ticket / randstr 交回原生登录。
+- [x] 跨网盘环境审计模板已建立，百度已有证据已索引。
+- [x] AGENTS.md 第 13 条写入 Provider 环境审计准入规则。
+- [ ] CI（build / test / rust / quality-gate）全绿。
+- [ ] 真机 + 真实账号验证：是否仍 `needRealCaptcha`、验证码能否完成、ticket/randstr 是否进入请求、登录是否成功。
+
+### 约束
+
+- 不新增第三方依赖（含腾讯验证码 SDK）。
+- 不替换 HTTP 客户端、不做 TLS 指纹伪装。
+- 不把推测写成事实；网络层无法静态比较的项目写明「无法静态比较」。
+- 不声称「本地编译通过」「本地测试通过」，一切以 CI 为准。
+- 真实验证只用用户自己的账号，结果脱敏。
+
+### 打回条件
+
+- 把 `android` / `unknown` / `0.0.0` 之类占位值留在生产路径。
+- 只在 Kotlin 侧改 UA，Rust 仍用旧默认值。
+- 用 WebView 完成整页网页登录，或从 WebView 取 cookie / token。
+- 把模拟响应说成服务端已接受。
+- 未经批准引入新依赖。
+
+---
 ## 阶段 0：控制面与接口侦察
 
 - T-001 建立项目控制面与接口盘点（进行中）
@@ -2102,7 +2435,8 @@ query 带 `sndId` / `sndMagic` / `path` / `list=true` / 可选 `etag` / 可选 `
 - **T-201 首个网盘登录（原生协议）（离线实现完成：登录 + 九项文件操作已按官方协议在 Rust Adapter 落地，104 个 Rust 单测全绿；**未联网、未注册进 provider_ids()**）**
 - **T-201b 坚果云生产 HTTP 传输层（已完成：ADR-006 已批准，ureq 3.5.2 传输层接入 execute / send_file / download_to，流式上传下载与 Provider 注册全部落地，172 条 Rust 测试 + 25 条仪器测试在 CI 全绿）**
 - **T-202 登录 / 列目录 / 下载端到端切片（已完成：Compose 登录页与目录页、AppController 状态机、SAF 下载链路全部落地，33 条仪器测试在 CI 全绿；仍未登录真实账号）**
-- T-203 上传（含分片）
+- **T-203 文件上传（含分片）（任务卡已定稿，待启动：工作 A 修 resume_from 对称防护、工作 B 补齐分片协议证据可立即做；工作 C 端到端上传依赖 T-202 真实设备验收）**
+- **T-206 官方 Android 客户端环境复刻（代码已落地：公共 ClientEnv + Provider 画像两层、坚果云 UA / Accept-Language / machine_name / Authorization 全部改为按真实环境生成、官方同款腾讯验证码 H5 内嵌并把 ticket/randstr 交回原生登录；**CI 尚未跑，真实服务端未验证**）**
 - T-204 删除 / 重命名 / 新建文件夹
 - T-205 变异测试 ≥90%
 

@@ -3,6 +3,7 @@
 //! 这一层只描述「任何网盘都成立」的概念：路径、文件条目、分页、配额、认证输入。
 //! 网盘专有字段（签名、设备指纹、沙箱 id、版本号……）一律不进入本文件，
 //! 它们属于各 Adapter 内部实现。
+use crate::error::NetdiskError;
 
 /// 规范化后的远程路径。
 ///
@@ -223,6 +224,47 @@ impl AuthInput {
             Self::SmsCode { .. } => "sms_code",
             Self::ScanCode { .. } => "scan_code",
         }
+    }
+}
+
+/// 人机验证（官方客户端用的是腾讯验证码 H5）的结果。
+///
+/// 官方客户端在 needRealCaptcha=true 时弹出验证码页面，回调里给出 ticket 与
+/// randstr 两个字符串（证据：H5 里的 getData(JSON.stringify({ret, randstr, ticket}))），
+/// 二者原样进入下一次登录请求。
+///
+/// 这里用通用命名：任何 Provider 的「一次人机交互要回传两个令牌」都适用，
+/// 不含腾讯专有字段名（randstr 只是第二令牌在坚果云协议里的位置）。
+/// 某个 Provider 从运行环境派生出的请求身份。
+///
+/// 只包含真正会进入 HTTP 请求头的两项：User-Agent 与 Accept-Language。
+/// 单独导出的理由是让 Android 仪器测试能直接断言「真实 Build 值 → 最终请求头」
+/// 这条链，而不必先发一次真实请求。
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ClientFingerprint {
+    /// 完整 User-Agent，按各 Provider 官方客户端的公式拼装。
+    pub user_agent: String,
+    /// Accept-Language，按各 Provider 官方客户端的映射规则生成。
+    pub accept_language: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct HumanChallenge {
+    /// 验证码票据。
+    pub ticket: String,
+    /// 验证码伴随令牌（坚果云协议里叫 randstr）。
+    pub token: String,
+}
+
+impl HumanChallenge {
+    /// 两个令牌都必须非空，否则是界面层的 bug，不该发出去。
+    pub fn validate(&self) -> Result<(), NetdiskError> {
+        if self.ticket.trim().is_empty() || self.token.trim().is_empty() {
+            return Err(NetdiskError::InvalidArgument {
+                detail: "人机验证结果缺少票据或令牌".to_string(),
+            });
+        }
+        Ok(())
     }
 }
 

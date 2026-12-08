@@ -42,6 +42,20 @@ pub trait ProviderBackend: Send + Sync {
     /// 认证并签发会话。实现自己决定接受哪些 [`AuthInput`]。
     fn connect(&self, auth: &AuthInput) -> Result<SessionContext, NetdiskError>;
 
+    /// 带人机验证结果重新认证。
+    ///
+    /// 默认实现直接拒绝：只有真的需要人机验证的 Provider 才覆盖它，
+    /// 避免「什么都不做但假装接受了」这种静默降级。
+    fn connect_with_challenge(
+        &self,
+        _auth: &AuthInput,
+        _challenge: &crate::model::HumanChallenge,
+    ) -> Result<SessionContext, NetdiskError> {
+        Err(NetdiskError::Unsupported {
+            detail: "该 Provider 的登录不需要人机验证".to_string(),
+        })
+    }
+
     /// 列目录（支持分页）。
     fn list(
         &self,

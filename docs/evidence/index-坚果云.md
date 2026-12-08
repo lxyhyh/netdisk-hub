@@ -29,6 +29,8 @@
 
 权限中值得注意的是 READ_PHONE_STATE（见 §9 设备指纹）。
 
+| 客户端环境审计状态 | **已审计（网络环境待动态验证）** | 见 `docs/evidence/provider-client-environment-template.md` §8 |
+
 ---
 
 ## 2. 反编译工具及版本
@@ -197,12 +199,59 @@ private static final String `TAG`；两个方法分别是 `private synthetic <in
 | Authorization | `String.format("%s-%s:%s", Base64(token), Base64(uid), userName)` | reverse/nutstore/sources/sources/nutstore/android/v2/data/remote/api/HttpConfig.java:36-43 |
 | User-Agent | `String.format("%s-%s-%s-%s", "NutstoreApp-Android", Build.VERSION.RELEASE, Build.MODEL, versionName)` | HttpConfig.java:32-34 |
 | User-Agent（旧链路） | `"NutstoreApp-Android-" + RELEASE + "-" + MODEL + "-" + versionName` | connection/o.java:19-24 |
-| Accept-Language | `Locale.getDefault().toString()`；请求构造时中文固定 zh_CN、否则 en_US | HttpConfig.java:28-30；connection/w.java:111-121 |
+| Accept-Language | 两条链路规则不同，见 §3.4 | HttpConfig.java:28-30；connection/w.java:111-121 |
 | Content-Type | `application/json;charset=utf-8` 与 `application/octet-stream` 各 addHeader 一次（同名头两个值） | ServiceGenerator.java:55、:71 |
 | Accept-Encoding | gzip（下载/列表请求） | ServiceGenerator DownloadFileHeadersInterceptor；connection/w.java:407、:418 |
 | X-Client-Signature | 仅 campaign `/api/task` 请求设置，普通网盘请求为 null | connection/w.java:598-616 |
 
 OKHttp 链路**未配置 CookieJar**，且全包 CookieManager 只用于 WebView 清理（utils/bb.java:60、v2/ui/previewfile/z/s.java:31），网盘请求不依赖 cookie（已验证）。
+
+### 3.4 客户端环境三件套（T-206 复核）
+
+> 本节是 T-206 的复核结论，取代早先「UA 参数写死占位值」「Accept-Language 一律 zh_CN」
+> 「machine_name 用项目自定义固定值」三种实现。证据链完整版见
+> `docs/evidence/provider-client-environment-template.md` §8。
+
+**User-Agent（已验证）**
+
+`NutstoreApp-Android-{Build.VERSION.RELEASE}-{Build.MODEL}-{versionName}`，其中 versionName 是
+**官方客户端的 4.26.5**（`rn.java:24`，versionCode 174 在 `rn.java:22`），不是本项目版本号。
+两条链路同值：`HttpConfig.java:32-34` 与 `connection/o.java:19-24`。
+
+因此本项目早先的 `NutstoreApp-Android-android-netdiskhub-0.0.0` 三段全错：系统版本、设备型号、
+客户端版本都不是真值。真实值由 Android 平台层读取 Build 后经 UniFFI 传入 Rust，
+实现位置 `rust/core/src/nutstore_profile.rs`。
+
+**Accept-Language（已验证，两条链路不同）**
+
+| 链路 | 来源 | 规则 | 结论 |
+|---|---|---|---|
+| `/mcmd/**` 与 `/cmd/**`（本项目只走这条） | `zl.D().getResources().getConfiguration().getLocales().get(0)`（`connection/w.java:103-127`） | 语言含 `zh` → `zh_CN`；否则 → `en_US` | 二分，不是无条件 zh_CN |
+| okhttp 链路（`v2/g.java`） | `Locale.getDefault()` | `toString()` 原样 | 可能是 `ja_JP` 等任意值 |
+
+早先实现无条件写死 `zh_CN`，在英文系统上会与官方客户端不一致。现按二分规则实现于
+`rust/core/src/client_env.rs` 的 `accept_language()`。
+
+**machine_name（已验证，生成算法已闭环）**
+
+| 项 | 结论 | 来源 |
+|---|---|---|
+| 生成算法 | `Base64(大端 16 字节 UUID)`，标准 Base64 带 `=` 填充，24 字符 | `utils/ja.java:39-49` → `utils/y.java:97-99` → `:102-110`（ByteBuffer 大端 putLong×2）→ `:112-114` → `common/za.java` 的 `m2427D` |
+| 生成时机 | 登录成功回写时，若库里的值为空才生成 | `utils/ja.java:39-49`（`if (y.m2912H(strD2))`） |
+| 持久化 | SQLite `dao.d`，键 `dao/x.java:14` 的 `machine_name` | `zl.java:73-79`、`dao/x.java:14` |
+| 生命周期 | 安装级，重启不变，不随账号切换重生成 | `zl.java:188-190` 读取、`:192-194` 写入 |
+| 作用域 | 同一安装内所有账号共用同一个值 | 同上（键无账号前缀） |
+| 使用位置 | `Authorization` 第二段 | `connection/i.java:1291-1293` |
+
+早先 index 只写了「无则 UUID.randomUUID()」，没有说明编码方式、生成时机和作用域；
+§4.4 的表格据此补正。本项目早先用固定字符串 `netdiskhub-android` 是错的——它不是官方算法
+的产物，长度与字符集都对不上。
+
+**Authorization（复核结论不变）**
+
+`Base64(userName) + "-" + Base64(machine_name) + ":" + token`，来源 `connection/i.java:1291-1293`。
+`HttpConfig.getAuthorization`（`HttpConfig.java:36-43`）公式相同但 `/mcmd/**` 不走它。
+登录前的请求（取票据、loginV2）不带 Authorization。
 
 ---
 
@@ -258,7 +307,7 @@ OKHttp 链路**未配置 CookieJar**，且全包 CookieManager 只用于 WebView
 | E="login_name" | 账号 | dao/x.java:13 |
 | d="user_name" | 用户名 | dao/x.java:20 |
 | a="token" | 会话 token | dao/x.java:17 |
-| I="machine_name" | 设备标识，无则 UUID.randomUUID() | dao/x.java:14 |
+| I="machine_name" | 设备标识；登录成功回写时若为空则生成 `Base64(大端 16 字节 UUID)`（24 字符，带 `=`），同安装全账号共用，见 §3.4 | dao/x.java:14；utils/ja.java:39-49 |
 | b="server_uri" | 自定义服务器（可空） | dao/x.java:19 |
 
 读取 accessor：zl.H()=token、zl.E()=uid、zl.m()=loginName、zl.d()=deviceId、zl.B()=versionName。**token 无刷新接口、无过期时间字段**（已验证：全包 grep refreshToken/expiresIn 无网盘侧实现）→ 失效靠服务端返回 AccountExpired 触发重新登录（RequestException.isAccountExpired()，跳登录页位置 delegate/xa.java:496、fragment/gi.java:347、service/NutstoreTransportService.java:142）。
@@ -309,11 +358,11 @@ GET /cmd/search/run，Query：sandbox 相关 + `dir` + `all=false` + `keys=<关�
 | Content-Type | application/octet-stream | w.java:55（ga）、NSFileEntity.setContentType |
 | 缓冲区 | 4096 字节，边写边回调进度 | NSFileEntity.java:writeTo |
 | 超时 | `max(60s, 文件字节数/102400 秒)` | w.java:924 |
-| 客户端硬限制 | 524288000 字节（500 MB） | delegate/xa.java:537、service/NutstoreTransportService.java:7 与 :94、v2/service/uploadfiles/UploadFilesPrepareService.java:117 |
+| 客户端硬限制 | 524288000 字节（500 MiB） | delegate/xa.java:537-544、service/NutstoreTransportService.java:7 与 :94、v2/service/uploadfiles/UploadFilesPrepareService.java:117、service/x.java:19（PhotoBucketService 媒体筛选）、o.java:66/:114/:167（分享入口）、sources-recovered/nutstore/android/BrowserForUpload.java:133 |
 | 响应模型（旧链路） | ObjectMetadata（connection/v.java） | i.java:499-521 |
 | 响应模型（Retrofit） | MetaData：id/parentId/path/size/mtime/tblId/objectType/version/hash/isImage/auxInfo/sandbox | v2/data/MetaData.java |
 
-**无分片上传**（已验证）：NutstoreApi.java:11-15、:62-69 声明了 /cmd/checkBlockV1、/cmd/checkBlockListV1、/cmd/storeBlockV1、/cmd/storeBlockListV1、/cmd/writeObjectMetaV1 五个接口，但**全仓无调用点**，属未启用的死代码。不能据此推断分片协议。
+**分片上传不是死代码**（已验证，2026-12-08 修正）：NutstoreApi.java:11-15、:62-69 声明的 /cmd/checkBlockV1、/cmd/checkBlockListV1、/cmd/storeBlockV1、/cmd/storeBlockListV1、/cmd/writeObjectMetaV1 五个接口有唯一实现类 `nutstore.android.n.l`（原 VideoUploadHelper.kt，jadx 主产物缺失，由 --single-class 补出到 sources-recovered/），唯一调用点是 v2/ui/albumbackup/AlbumBackupService.java:611 的相册备份视频分支（:591 `if (nutstoreMedia instanceof NutstoreVideo)`），且受「视频自动备份」开关与付费用户判定（v2/ui/albumbackupsetting/AlbumBackupSettingActivity.java:93 `!userInfo.isPaidUser()`）两重限制。**旧记载「全仓无调用点、属未启用死代码」已作废**，原因是当时只看主产物、缺 n/l.java。协议细节见 docs/evidence/nutstore-upload-deep-dive.md。
 
 另有 POST /mcmd/createFile（Query sndId/sndMagic + body），响应 CreateFileResponse{size(long), version(int)}（v2/data/CreateFileResponse.java）。
 
@@ -367,7 +416,7 @@ GET /cmd/search/run，Query：sandbox 相关 + `dir` + `all=false` + `keys=<关�
 
 运营/推送类：/static/campaign/latest(:37)、/static/campaignV2/latest.json(:65)、/api/task(:70)、/quest/overview(:7)、/notif/channels(:10)
 
-未启用的分片上传：/cmd/checkBlockV1、/cmd/checkBlockListV1、/cmd/storeBlockV1、/cmd/storeBlockListV1、/cmd/writeObjectMetaV1（在 NutstoreApi.java，无调用点）
+相册备份视频专用的分片上传：/cmd/checkBlockV1、/cmd/checkBlockListV1、/cmd/storeBlockV1、/cmd/storeBlockListV1、/cmd/writeObjectMetaV1（NutstoreApi.java，唯一实现 n/l.java，唯一调用点 AlbumBackupService.java:611，付费功能）
 
 ### 8.3 参数名常量
 
@@ -420,7 +469,9 @@ APK 申请了 READ_PHONE_STATE 权限，但代码里找不到取 IMEI/IMSI 的�
 | 列目录 getDirV1 + truncated + marker 末对象名分页 | 已验证 |
 | 上传是裸字节流，非 multipart，500MB 上限 | 已验证 |
 | 下载 getFile 带 version，无 Range 断点续传 | 已验证（客户端侧） |
-| 分片上传接口存在但未启用 | 已验证（无调用点） |
+| 分片上传仅用于相册备份视频（付费功能） | 已验证（n/l.java + AlbumBackupService.java:611） |
+| 500 MiB 是客户端硬限；服务端是否另有限制 | 客户端：已验证；服务端：待确认 |
+| 服务端是否接受分片协议（含列表名算法） | 待确认（静态无法判定，需动态验证） |
 | 无证书绑定、无加固、无强设备指纹 | 已验证（0 匹配） |
 | 服务端支持 Range | 待确认（只有错误码常量） |
 | networkSecurityConfig 内容 | 待确认（资源被混淆） |

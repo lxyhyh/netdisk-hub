@@ -63,36 +63,65 @@ interface AuthInput { /* 账号密码 / 短信验证码 / 扫码 三种形态 */
 
 ## 3. Rust Adapter 组织
 
+实际目录（2026-12-09，随 T-201/T-206 落地后的真实形状）：
+
 ```
 rust/
 ├── core/
-│   ├── model.rs        统一模型（RemoteFile / RemotePath / Session）
-│   ├── error.rs        统一错误分类
-│   ├── queue.rs        任务队列
-│   └── ffi.rs          UniFFI 导出
-└── providers/
-    ├── common/
-    │   ├── http.rs     HTTP 客户端抽象
-    │   ├── client_env.rs  客户端环境模拟（UA/版本/指纹/签名）
-    │   └── auth_store.rs  token 交给 Kotlin 存 Keystore
-    ├── tianyi/
-    ├── nutstore/
-    ├── baidu/
-    └── ...
+│   ├── model.rs         统一模型（RemoteFile / RemotePath / Session / ClientEnv ...）
+│   ├── error.rs         统一错误分类
+│   ├── provider.rs      ProviderBackend trait + 契约测试
+│   ├── http.rs          HTTP 传输层抽象（execute / send_file / download_to）
+│   ├── ureq_transport.rs ureq 3.5.2 生产实现
+│   ├── local_file.rs    流式上传下载与临时文件替换
+│   ├── client_env.rs    【公共】Android 运行环境 + 校验 + Locale 映射
+│   ├── nutstore_profile.rs 【Provider 专有】坚果云客户端画像
+│   ├── nutstore_identity.rs 【Provider 专有】machine_name 生成
+│   ├── nutstore_auth.rs / nutstore_backend.rs / nutstore_files.rs / nutstore_wire.rs
+│   ├── mock_alpha.rs / mock_beta.rs / mock_common.rs
+│   └── ffi.rs           UniFFI 导出
+└── uniffi-bindgen/      绑定生成器（锁版本，不进 PATH）
 ```
 
-每个 provider 目录内：auth / list / download / upload / sign / env。
+规划中的 `providers/<网盘名>/` 多 crate 拆分**尚未发生**：目前所有 Provider 都在 `core` 内
+以 `nutstore_*` / `mock_*` 前缀的模块共存，一个 `cdylib` 产物。等到第三家真实 Provider
+落地、模块边界真的需要物理隔离时再拆，属于架构变更，须先出 ADR。
 
 ## 4. 登录相关模块归属
 
 - **登录流程编排**：Kotlin ViewModel + UseCase
 - **登录协议实现**：Rust Adapter 内部 `auth` 模块
-- **客户端环境模拟**（UA、版本号、包名、设备指纹、签名、TLS 指纹）：
-  Rust Adapter 内部 `client_env` 模块
+- **客户端环境模拟**（UA、版本号、包名、设备标识、签名、TLS 指纹）：
+  分两层，见 §4.1
 - **token 存储**：Android Keystore，Kotlin 侧封装，**Rust 侧不持有持久化 token**
 - **UniFFI interface 只暴露** `connect(auth: AuthInput): Session` 这类通用方法，
   **不暴露任何 OAuth、WebView、cookie 相关方法**
 - **Kotlin 层不知道**任何网盘特有的登录参数、签名、设备指纹逻辑
+
+### 4.1 公共运行环境与 Provider 专有画像（T-206）
+
+环境参数必须分两层，不能混在一起：
+
+| 层 | 内容 | 归属 | 实现 |
+|---|---|---|---|
+| 公共运行环境 | Android Release、SDK Int、MODEL、MANUFACTURER、BRAND、Locale（语言 + 国家）、TimeZone、安装级 machine_name | Android 平台读取 → Kotlin 组装 → UniFFI 传值 | `app/.../platform/ClientEnvironment.kt`；Rust 侧 `client_env.rs` 的 `ClientEnv`（`uniffi::Record`） |
+| Provider 专有画像 | 官方客户端版本号、UA 构造规则、设备标识生成算法、安装标识、请求头规则、设备参数、请求环境参数 | 各 Provider Adapter 自己 | 坚果云：`nutstore_profile.rs` + `nutstore_identity.rs` |
+
+数据链：`android.os.Build` / `Locale` / `TimeZone` → `PlatformSnapshot` → `clientEnvOf()` →
+`ClientEnv`（UniFFI Record）→ `NetdiskClient(providerId, env)` → `ProviderAdapter` 的画像构造。
+
+三条硬约束：
+
+1. **公共环境只由 Android 平台层读取**，Rust 不自己猜 Build 值，Kotlin 不在 Compose 里硬编码网盘协议字段。
+2. **环境在创建客户端时读一次**（`AppViewModel.Factory`），不每请求重读——否则同一次会话里 UA 与
+   machine_name 有机会不一致。
+3. **缺字段就让创建失败**，不允许回落到 `android` / `unknown` / `0.0.0` 之类占位值；
+   `client_env.rs` 的 `validate()` 负责拒绝，`netstore_profile::from_env` 在其后构造。
+
+Provider 专有的构造公式不得跨网盘复用。坚果云的 `NutstoreApp-Android-{RELEASE}-{MODEL}-{versionName}`
+与百度的 `netdisk;...` / `android_{RELEASE}_{MODEL}_bd-netdisk_{渠道}` 是两套完全不同的规则。
+
+审计准入见 `AGENTS.md` 第 13 条与 `docs/evidence/provider-client-environment-template.md`。
 
 ## 5. 工程基线
 

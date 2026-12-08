@@ -19,8 +19,9 @@ use crate::model::{
     AuthInput, ListOptions, Page, ProviderInfo, Quota, RemoteFile, RemotePath, TransferOpts,
     TransferReport,
 };
-use crate::nutstore_auth::{DEFAULT_MACHINE_NAME, NutstoreAuth, NutstoreCredentials};
+use crate::nutstore_auth::{NutstoreAuth, NutstoreCredentials};
 use crate::nutstore_files::{self as files, Sandbox, UserInfo};
+use crate::nutstore_profile::NutstoreProfile;
 use crate::nutstore_wire;
 use crate::provider::{ProviderBackend, SessionContext};
 
@@ -50,47 +51,41 @@ impl SessionState {
     }
 }
 
-/// 本项目默认 User-Agent 的三个参数占位值。
+/// 坚果云的自描述信息。
 ///
-/// 公式本身已由静态证据确认（HttpConfig.getUserAgent() 用
-/// String.format("%s-%s-%s-%s", "NutstoreApp-Android", Build.VERSION.RELEASE,
-/// Build.MODEL, versionName)）。但三个参数取自运行期 Build 字段，静态证据
-/// 无法确定具体取值，所以这里只给占位默认值，可由 with_user_agent 覆盖。
-///
-/// **不得把这些占位值当作已验证值对外声称。**
-pub const DEFAULT_UA_OS_RELEASE: &str = "android";
-pub const DEFAULT_UA_DEVICE_MODEL: &str = "netdiskhub";
-pub const DEFAULT_UA_APP_VERSION: &str = "0.0.0";
-
-/// 用占位参数拼出的默认 User-Agent。
-pub fn default_user_agent() -> String {
-    nutstore_wire::user_agent(
-        DEFAULT_UA_OS_RELEASE,
-        DEFAULT_UA_DEVICE_MODEL,
-        DEFAULT_UA_APP_VERSION,
-    )
+/// 不需要运行环境，因此可以在没有环境的情况下安全地列出来（Kotlin 侧渲染
+/// 账号选择器就用它）。
+pub fn provider_info() -> ProviderInfo {
+    ProviderInfo {
+        id: PROVIDER_ID.to_string(),
+        display_name: "坚果云".to_string(),
+        // 只有账号密码的协议在静态证据里完整还原；短信 / 扫码未还原。
+        auth_methods: vec!["password".to_string()],
+        supports_cursor: true,
+    }
 }
 
 /// 坚果云 Adapter。
 pub struct NutstoreBackend {
     transport: Arc<dyn HttpTransport>,
     host: String,
-    user_agent: String,
-    accept_language: String,
-    machine_name: String,
+    /// 官方客户端环境画像：UA / Accept-Language / machine_name 的唯一来源。
+    ///
+    /// 早先这里是三个可覆盖的字符串字段，默认值写死 android / netdiskhub /
+    /// 0.0.0 与 netdiskhub-android；这些占位值会被服务端识别成非官方客户端，
+    /// 现已删除，构造函数必须拿到真实环境（crate::client_env::ClientEnv）。
+    profile: NutstoreProfile,
     sessions: Mutex<BTreeMap<String, SessionState>>,
     next_session: Mutex<u64>,
 }
 
 impl NutstoreBackend {
-    /// 用注入的传输层构造；生产实现自己提供真实传输层。
-    pub fn new(transport: Arc<dyn HttpTransport>, user_agent: impl Into<String>) -> Self {
+    /// 用注入的传输层与官方环境画像构造。
+    pub fn new(transport: Arc<dyn HttpTransport>, profile: NutstoreProfile) -> Self {
         Self {
             transport,
             host: nutstore_wire::DEFAULT_HOST.to_string(),
-            user_agent: user_agent.into(),
-            accept_language: "zh_CN".to_string(),
-            machine_name: DEFAULT_MACHINE_NAME.to_string(),
+            profile,
             sessions: Mutex::new(BTreeMap::new()),
             next_session: Mutex::new(1),
         }
@@ -99,24 +94,6 @@ impl NutstoreBackend {
     /// 覆盖服务地址（企业版 / 自建域名场景）。
     pub fn with_host(mut self, host: impl Into<String>) -> Self {
         self.host = host.into();
-        self
-    }
-
-    /// 覆盖 User-Agent（登录与文件请求都会用它）。
-    pub fn with_user_agent(mut self, user_agent: impl Into<String>) -> Self {
-        self.user_agent = user_agent.into();
-        self
-    }
-
-    /// 覆盖 Accept-Language。
-    pub fn with_accept_language(mut self, language: impl Into<String>) -> Self {
-        self.accept_language = language.into();
-        self
-    }
-
-    /// 覆盖设备名（参与 Authorization 的 Base64）。
-    pub fn with_machine_name(mut self, machine_name: impl Into<String>) -> Self {
-        self.machine_name = machine_name.into();
         self
     }
 
@@ -139,8 +116,8 @@ impl NutstoreBackend {
     fn headers(&self, state: &SessionState) -> Vec<(String, String)> {
         files::authorized_headers(
             &state.authorization(),
-            &self.user_agent,
-            &self.accept_language,
+            &self.profile.user_agent,
+            &self.profile.accept_language,
         )
     }
 }
@@ -238,18 +215,32 @@ fn cut_page(mut entries: Vec<RemoteFile>, limit: usize, server_more: bool) -> Pa
 }
 impl ProviderBackend for NutstoreBackend {
     fn info(&self) -> ProviderInfo {
-        ProviderInfo {
-            id: PROVIDER_ID.to_string(),
-            display_name: "坚果云".to_string(),
-            // 只有账号密码的协议在静态证据里完整还原；短信 / 扫码未还原。
-            auth_methods: vec!["password".to_string()],
-            supports_cursor: true,
-        }
+        provider_info()
     }
 
     fn connect(&self, auth: &AuthInput) -> Result<SessionContext, NetdiskError> {
         let (account, password) = password_of(auth)?;
-        let credentials = self.sign_in(&account, &password)?;
+        let credentials = self.sign_in(&account, &password, None)?;
+        let state = self.load_state(&credentials)?;
+        self.store_session(state)
+    }
+
+    /// 带人机验证结果的登录。
+    ///
+    /// 官方在腾讯验证码通过后把 ticket / randstr 带回 Presenter，
+    /// 再拼进 loginV2 的请求体（v2/ui/login/m.java:21-25 走的是
+    /// D(str,str2,str3,str4,str5,null,null,null,null)，即只带 ticket 与 randstr、
+    /// custom_ticket 一组为 null）。这里把 challenge 转成只含 ticket/randstr 的
+    /// 票据，跳过取票据那一跳，直接发登录。
+    fn connect_with_challenge(
+        &self,
+        auth: &AuthInput,
+        challenge: &crate::model::HumanChallenge,
+    ) -> Result<SessionContext, NetdiskError> {
+        challenge.validate()?;
+        let (account, password) = password_of(auth)?;
+        let ticket = crate::nutstore_wire::CaptchaTicket::from_challenge(challenge);
+        let credentials = self.sign_in(&account, &password, Some(ticket))?;
         let state = self.load_state(&credentials)?;
         self.store_session(state)
     }
@@ -423,12 +414,15 @@ impl ProviderBackend for NutstoreBackend {
 
 impl NutstoreBackend {
     /// 用账号密码换凭据（真的发一次登录请求）。
-    fn sign_in(&self, account: &str, password: &str) -> Result<NutstoreCredentials, NetdiskError> {
-        let mut auth_flow = NutstoreAuth::new(self.transport.clone(), self.user_agent.clone())
-            .with_host(self.host.clone())
-            .with_accept_language(self.accept_language.clone())
-            .with_machine_name(self.machine_name.clone());
-        auth_flow.connect_with_password(account, password, None, None)?;
+    fn sign_in(
+        &self,
+        account: &str,
+        password: &str,
+        captcha: Option<crate::nutstore_wire::CaptchaTicket>,
+    ) -> Result<NutstoreCredentials, NetdiskError> {
+        let mut auth_flow = NutstoreAuth::new(self.transport.clone(), self.profile.clone())
+            .with_host(self.host.clone());
+        auth_flow.connect_with_password(account, password, None, captcha)?;
         auth_flow
             .state()
             .credentials()
@@ -473,8 +467,8 @@ impl NutstoreBackend {
                 &credentials.machine_name,
                 &credentials.token,
             ),
-            &self.user_agent,
-            &self.accept_language,
+            &self.profile.user_agent,
+            &self.profile.accept_language,
         );
         let url = files::build_url(&self.host, files::PATH_USER_INFO, &[]);
         let request = files::get_request(url, headers);
@@ -529,7 +523,21 @@ mod tests {
     use crate::model::AuthInput;
     use std::sync::Arc;
 
-    const USER_AGENT: &str = "NutstoreApp-Android-14-Pixel-4.26.5";
+    /// 测试用官方环境画像（字段与 Android 侧读取的完全一致）。
+    fn profile() -> crate::nutstore_profile::NutstoreProfile {
+        let env = crate::client_env::ClientEnv {
+            os_release: "14".to_string(),
+            sdk_int: 34,
+            device_model: "Pixel 8".to_string(),
+            device_manufacturer: "Google".to_string(),
+            device_brand: "google".to_string(),
+            locale_language: "zh".to_string(),
+            locale_country: "CN".to_string(),
+            time_zone: "Asia/Shanghai".to_string(),
+            machine_name: "bWFjaGluZS0x".to_string(),
+        };
+        crate::nutstore_profile::NutstoreProfile::from_env(&env).expect("测试环境必须合法")
+    }
 
     fn user_info_body() -> String {
         // sandboxId / magic 故意用超出 2^53 的 long，验证精度没丢。
@@ -573,7 +581,7 @@ mod tests {
         ];
         responses.extend(extra);
         let transport = Arc::new(RecordingTransport::new(responses));
-        let backend = NutstoreBackend::new(transport.clone(), USER_AGENT);
+        let backend = NutstoreBackend::new(transport.clone(), profile());
         let session = backend.connect(&password()).expect("应能登录");
         assert_eq!(session.id, "nutstore-1");
         (backend, transport)
@@ -588,6 +596,50 @@ mod tests {
 
     fn root() -> RemotePath {
         RemotePath::parse("/").expect("根路径")
+    }
+
+    #[test]
+    fn human_verification_result_resumes_the_login_without_a_ticket_fetch() {
+        // 挑战通过后官方只回传 ticket / randstr（m.java:21-25），
+        // 不再取票据，也不再发 custom_ticket 一组。
+        let transport = Arc::new(RecordingTransport::new(vec![
+            HttpResponse::ok(login_body()),
+            HttpResponse::ok(user_info_body()),
+        ]));
+        let backend = NutstoreBackend::new(transport.clone(), profile());
+        let challenge = crate::model::HumanChallenge {
+            ticket: "ch-ticket".to_string(),
+            token: "ch-randstr".to_string(),
+        };
+        let session = backend
+            .connect_with_challenge(&password(), &challenge)
+            .expect("挑战结果应能续接登录");
+        assert_eq!(session.id, "nutstore-1");
+        let requests = transport.recorded();
+        assert_eq!(requests.len(), 2, "只应有登录与用户信息两次请求");
+        assert_eq!(requests[0].url, "https://app.jianguoyun.com/mcmd/loginV2");
+        let body = requests[0].body_text().expect("登录请求必须有 body");
+        assert!(body.contains(r#""ticket":"ch-ticket""#), "{body}");
+        assert!(body.contains(r#""randstr":"ch-randstr""#), "{body}");
+        assert!(
+            !body.contains("custom_ticket"),
+            "挑战路径不得带 custom_ticket：{body}"
+        );
+    }
+
+    #[test]
+    fn empty_challenge_is_rejected_before_any_request() {
+        let transport = Arc::new(RecordingTransport::new(Vec::new()));
+        let backend = NutstoreBackend::new(transport.clone(), profile());
+        let challenge = crate::model::HumanChallenge {
+            ticket: "   ".to_string(),
+            token: "r".to_string(),
+        };
+        let error = backend
+            .connect_with_challenge(&password(), &challenge)
+            .expect_err("空票据必须拒绝");
+        assert!(matches!(error, NetdiskError::InvalidArgument { .. }));
+        assert_eq!(transport.request_count(), 0);
     }
 
     #[test]
@@ -630,7 +682,7 @@ mod tests {
             .expect("必须带 Authorization");
         let expected = format!(
             "YWxpY2U=-{}:tok-1",
-            crate::base64::encode_str(DEFAULT_MACHINE_NAME)
+            crate::base64::encode_str(&profile().machine_name)
         );
         assert_eq!(header, expected);
         assert!(!header.contains(&crate::base64::encode_str("tok-1")));
@@ -639,7 +691,7 @@ mod tests {
     #[test]
     fn sms_and_scan_login_are_reported_as_unsupported() {
         let transport = Arc::new(RecordingTransport::new(Vec::new()));
-        let backend = NutstoreBackend::new(transport.clone(), USER_AGENT);
+        let backend = NutstoreBackend::new(transport.clone(), profile());
         let sms = AuthInput::SmsCode {
             phone: "13000000001".to_string(),
             code: "111111".to_string(),

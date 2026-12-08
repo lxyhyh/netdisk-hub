@@ -2,6 +2,8 @@ package com.netdiskhub.app.usecase
 
 import android.os.Looper
 import com.netdiskhub.core.AuthInput
+import com.netdiskhub.core.ClientEnv
+import com.netdiskhub.core.HumanChallenge
 import com.netdiskhub.core.ListOptions
 import com.netdiskhub.core.NetdiskClient
 import com.netdiskhub.core.Quota
@@ -11,6 +13,7 @@ import com.netdiskhub.core.Session
 import com.netdiskhub.core.TransferOpts
 import com.netdiskhub.core.TransferReport
 import com.netdiskhub.core.providerIds
+import com.netdiskhub.core.providerInfo
 
 /** Provider 的通用视图。字段与任何具体网盘无关。 */
 data class ProviderSummary(
@@ -48,7 +51,9 @@ class SessionHandle internal constructor(
  * 2. 只使用通用 Provider 概念，不出现任何具体网盘的字段、协议或特例。
  * 3. 不打印、不返回任何凭据、验证码、ticket 或会话 token。
  */
-class ProviderUseCases : AutoCloseable {
+class ProviderUseCases(
+    private val env: ClientEnv? = null,
+) : AutoCloseable {
 
     private val lock = Any()
     private val clients = LinkedHashMap<String, NetdiskClient>()
@@ -64,7 +69,9 @@ class ProviderUseCases : AutoCloseable {
     /** 列出所有可用 Provider 及其基本信息。 */
     fun providers(): UseCaseResult<List<ProviderSummary>> = guarded("providers") {
         providerIds().map { id ->
-            val info = clientFor(id).info()
+            // 顶层 providerInfo 不构造客户端，因此枚举 Provider 不依赖设备环境，
+            // 也不会因为缺少 machine_name 而失败。
+            val info = providerInfo(id)
             ProviderSummary(
                 id = info.id,
                 displayName = info.displayName,
@@ -79,13 +86,32 @@ class ProviderUseCases : AutoCloseable {
         guarded("openSession") {
             val client = clientFor(providerId)
             val session = client.connect(auth)
-            val handle = synchronized(lock) {
-                val id = "kh-" + nextHandle
-                nextHandle += 1
-                sessions[id] = SessionEntry(providerId, client, session)
-                SessionHandle(id, providerId)
-            }
-            handle
+            remember(providerId, client, session)
+        }
+
+    /**
+     * 人机验证完成后继续登录。
+     *
+     * 与 [openSession] 走同一套会话登记逻辑，只是把官方验证码组件拿到的
+     * ticket / token 交给 Rust 侧继续原生协议，不创建任何网页会话。
+     */
+    fun openSessionWithChallenge(
+        providerId: String,
+        auth: AuthInput,
+        ticket: String,
+        token: String,
+    ): UseCaseResult<SessionHandle> = guarded("openSessionWithChallenge") {
+        val client = clientFor(providerId)
+        val session = client.connectWithChallenge(auth, HumanChallenge(ticket = ticket, token = token))
+        remember(providerId, client, session)
+    }
+
+    private fun remember(providerId: String, client: NetdiskClient, session: Session): SessionHandle =
+        synchronized(lock) {
+            val id = "kh-" + nextHandle
+            nextHandle += 1
+            sessions[id] = SessionEntry(providerId, client, session)
+            SessionHandle(id, providerId)
         }
 
     /** 关闭会话并释放 Rust 侧句柄。重复关闭返回 INVALID_SESSION。 */
@@ -198,7 +224,7 @@ class ProviderUseCases : AutoCloseable {
     }
 
     private fun clientFor(providerId: String): NetdiskClient = synchronized(lock) {
-        clients.getOrPut(providerId) { NetdiskClient(providerId) }
+        clients.getOrPut(providerId) { NetdiskClient(providerId, env) }
     }
 
     private fun entryFor(handle: SessionHandle): SessionEntry =

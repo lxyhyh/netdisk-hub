@@ -116,7 +116,7 @@
 ### 待确认问题
 
 - `Sdata` 的 HMAC 实现注入点（`hk/__.G` 的 `Function2` 由谁赋值）？
-- `RequestCommonParams` 的 User-Agent / 设备参数真实值？
+- ~~`RequestCommonParams` 的 User-Agent / 设备参数真实值？~~ **部分关闭（T-206，2026-12-09）**：UA 有两种形态，均在 `classes15/sources/kd/_____.java` —— `a()`（:16-28，`netdisk;{等级};{encode(MODEL)};android-android;{encode(RELEASE)};{渠道};jointBridge;1.1.0;`）与 `_____()`（:41-46，`android_{RELEASE}_{MODEL}_bd-netdisk_{渠道}`）。渠道字段 `ew.C_.c` / `ew.C_.d` 由 `kd/______.java:41` 在启动期注入。**服务端实际接受哪一种、是否需要与渠道号匹配仍待确认**。
 - token 刷新与过期策略？
 - ~~扫码登录是否存在（dex 内未发现）？~~ **已关闭**：T-002c 定位到 `QrCodeService.java` 三步扫码客户端协议（getqrcode → /channel/unicast → /v2/sapi/qrlogin）
 - 服务端是否接受 `Range`（客户端已在 `np0/d.java:21`、`np0/r.java:208`、`np0/s.java:139` 发送）？
@@ -285,6 +285,11 @@
   `push.jianguoyun.net.cn`（推送）、`workspace.jianguoyun.com`（工作区）
 - 客户端标识：OkHttp 3.14.9 + Retrofit2 + Gson；**网络层无 `CookieJar`**（全包搜 `Cookie` 只命中 WebView CookieManager 清空与 mupdf 的 Cookie 类，与 HTTP 会话无关）
 - 加固：无。证书绑定：无。设备指纹采集：未发现（唯一标识是自生成 UUID 存 `machine_name`）
+- **客户端环境（T-206，2026-12-09 复核）**：
+  - User-Agent = `NutstoreApp-Android-{Build.VERSION.RELEASE}-{Build.MODEL}-4.26.5`（官方 versionName 4.26.5 / versionCode 174，`rn.java:24` 与 `:22`；公式 `HttpConfig.java:32-34`、`connection/o.java:19-24`）
+  - Accept-Language 两条链路不同：`/mcmd/**` 与 `/cmd/**` 语言含 `zh` → `zh_CN` 否则 `en_US`（`connection/w.java:103-127`）；okhttp 链路 `Locale.getDefault().toString()` 原样（`HttpConfig.java:28-30`）
+  - machine_name = `Base64(大端 16 字节 UUID)`，24 字符带 `=`，登录成功回写时为空才生成，安装级全账号共用（`utils/ja.java:39-49` → `utils/y.java:97-110` → `common/za.java`；持久化 `dao/x.java:14`）
+  - 人机验证：`needRealCaptcha=true` 时官方内嵌 `assets/TencentCaptchaH5.html`（腾讯验证码 appid `2052433447`），取回 `ticket`/`randstr` 后走无票据登录（只带这两个字段，`v2/ui/login/m.java:21-25`）
 - 单文件上传硬限 524288000 B（500 MB），`delegate/xa.java:537` 等三处
 
 ### 证据路径

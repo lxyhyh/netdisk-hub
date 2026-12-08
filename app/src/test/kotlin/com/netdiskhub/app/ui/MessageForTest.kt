@@ -16,9 +16,9 @@ class MessageForTest {
     }
 
     @Test
-    fun humanVerificationPointsToTheOfficialClient() {
+    fun humanVerificationPointsToTheVerificationPanel() {
         assertEquals(
-            "该账号需要人机验证，请在官方客户端完成验证后再试",
+            "该账号需要人机验证，请在验证窗口中完成",
             messageFor(ErrorKind.HUMAN_VERIFICATION_REQUIRED, ""),
         )
     }

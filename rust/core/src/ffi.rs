@@ -10,6 +10,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::client_env::ClientEnv;
 use crate::error::NetdiskError;
 use crate::http::HttpTransport;
 use crate::mock_alpha::MockAlpha;
@@ -19,6 +20,7 @@ use crate::model::{
     TransferReport,
 };
 use crate::nutstore_backend::NutstoreBackend;
+use crate::nutstore_profile::NutstoreProfile;
 use crate::provider::{ProviderBackend, SessionContext};
 use crate::ureq_transport::UreqTransport;
 
@@ -41,6 +43,52 @@ pub fn provider_ids() -> Vec<String> {
     ]
 }
 
+/// 单个 Provider 的自描述信息，不需要运行环境。
+///
+/// Kotlin 侧渲染账号选择器时用它：列出 Provider 不该要求先把设备环境备齐。
+/// 未知 id 返回 [`NetdiskError::NotFound`]，与 [`NetdiskClient::new`] 一致。
+#[uniffi::export]
+pub fn provider_info(provider_id: String) -> Result<ProviderInfo, NetdiskError> {
+    match provider_id.as_str() {
+        "mock-alpha" => Ok(MockAlpha::new().info()),
+        "mock-beta" => Ok(MockBeta::new().info()),
+        crate::nutstore_backend::PROVIDER_ID => Ok(crate::nutstore_backend::provider_info()),
+        other => Err(NetdiskError::NotFound {
+            path: format!("未知的 Provider：{other}"),
+        }),
+    }
+}
+
+/// 让调用方在不发任何请求的前提下检查「环境 → 请求身份」的派生结果。
+///
+/// 用途有两个：Android 仪器测试断言真实 Build 值拼出的 UA；排查时确认
+/// 占位值没有回到生产路径。未知 Provider 返回 NetdiskError::NotFound。
+#[uniffi::export]
+pub fn client_fingerprint(
+    provider_id: String,
+    env: ClientEnv,
+) -> Result<crate::model::ClientFingerprint, NetdiskError> {
+    if provider_id != crate::nutstore_backend::PROVIDER_ID {
+        return Err(NetdiskError::NotFound {
+            path: format!("未知的 Provider：{provider_id}"),
+        });
+    }
+    let profile = resolve_profile(Some(&env))?;
+    Ok(crate::model::ClientFingerprint {
+        user_agent: profile.user_agent,
+        accept_language: profile.accept_language,
+    })
+}
+
+/// 把 UUID 文本按官方客户端的算法转成 machine_name（坚果云的安装标识）。
+///
+/// 随机源与持久化在 Android 侧（`java.util.UUID` + SharedPreferences 都是系统能力），
+/// 编码规则收在 Rust：`utils/ja.java:39-49` → `utils/y.java:97-114` 的大端 16 字节
+/// 标准 Base64。格式错了直接报错，不换一种编码糊过去。
+#[uniffi::export]
+pub fn machine_name_from_uuid(uuid: String) -> Result<String, NetdiskError> {
+    crate::nutstore_identity::machine_name_from_uuid(&uuid)
+}
 /// 坚果云 Provider 用的传输层：ADR-006 批准的 ureq 实现。
 ///
 /// 这里只构造、不发请求：UreqTransport::new() 只是把 ureq 的 Config 装好，
@@ -54,11 +102,23 @@ fn nutstore_transport() -> Arc<dyn HttpTransport> {
 }
 
 /// 构造坚果云 Adapter。创建时不发任何请求。
-fn nutstore_backend() -> NutstoreBackend {
-    NutstoreBackend::new(
-        nutstore_transport(),
-        crate::nutstore_backend::default_user_agent(),
-    )
+///
+/// 环境由 Kotlin 侧从 android.os.Build / Locale / TimeZone 读出来后传入；
+/// 缺字段会被 [`ClientEnv::validate`] 拒绝，绝不退回占位值。
+fn nutstore_backend(env: Option<&ClientEnv>) -> Result<NutstoreBackend, NetdiskError> {
+    let profile = resolve_profile(env)?;
+    Ok(NutstoreBackend::new(nutstore_transport(), profile))
+}
+
+/// 把调用方给的环境转成坚果云官方画像。
+///
+/// `None` 时不编造：直接报参数缺失，让上层把真实环境传进来。
+fn resolve_profile(env: Option<&ClientEnv>) -> Result<NutstoreProfile, NetdiskError> {
+    let env = env.ok_or_else(|| NetdiskError::InvalidArgument {
+        detail: "创建坚果云客户端必须提供运行环境（Build / Locale / 时区 / machine_name）"
+            .to_string(),
+    })?;
+    NutstoreProfile::from_env(env)
 }
 
 /// 一次登录会话。
@@ -91,12 +151,15 @@ pub struct NetdiskClient {
 #[uniffi::export]
 impl NetdiskClient {
     /// 按 id 创建句柄。未知 id 返回 [`NetdiskError::NotFound`]。
+    ///
+    /// `env` 是 Android 平台侧读取的真实运行环境。Mock Provider 忽略它；
+    /// 坚果云必须拿到，否则报 `InvalidArgument`，不会退回任何占位值。
     #[uniffi::constructor]
-    pub fn new(provider_id: String) -> Result<Arc<Self>, NetdiskError> {
+    pub fn new(provider_id: String, env: Option<ClientEnv>) -> Result<Arc<Self>, NetdiskError> {
         let backend: Arc<dyn ProviderBackend> = match provider_id.as_str() {
             "mock-alpha" => Arc::new(MockAlpha::new()),
             "mock-beta" => Arc::new(MockBeta::new()),
-            crate::nutstore_backend::PROVIDER_ID => Arc::new(nutstore_backend()),
+            crate::nutstore_backend::PROVIDER_ID => Arc::new(nutstore_backend(env.as_ref())?),
             other => {
                 return Err(NetdiskError::NotFound {
                     path: format!("未知的 Provider：{other}"),
@@ -114,6 +177,22 @@ impl NetdiskClient {
     /// 登录。
     pub fn connect(&self, auth: &AuthInput) -> Result<Arc<Session>, NetdiskError> {
         self.backend.connect(auth).map(Session::wrap)
+    }
+
+    /// 带人机验证结果的登录。
+    ///
+    /// 官方客户端在服务端要求网页验证码时会弹腾讯验证码，通过后把 ticket /
+    /// randstr 带回来继续原生登录（v2/ui/login/c.java → m.java:21-25）。
+    /// 这里对应同一条链路：Kotlin 侧拿到验证结果后调本方法，仍然走 Rust 的
+    /// 原生登录协议，不经任何网页会话。
+    pub fn connect_with_challenge(
+        &self,
+        auth: &AuthInput,
+        challenge: &crate::model::HumanChallenge,
+    ) -> Result<Arc<Session>, NetdiskError> {
+        self.backend
+            .connect_with_challenge(auth, challenge)
+            .map(Session::wrap)
     }
 
     /// 列目录。
@@ -221,8 +300,22 @@ impl NetdiskClient {
 mod tests {
     use super::*;
 
+    /// 测试用运行环境：字段与 Android 侧从 Build / Locale / TimeZone 读到的同源。
+    fn test_env() -> ClientEnv {
+        ClientEnv {
+            os_release: "14".to_string(),
+            sdk_int: 34,
+            device_model: "Pixel 8".to_string(),
+            device_manufacturer: "Google".to_string(),
+            device_brand: "google".to_string(),
+            locale_language: "zh".to_string(),
+            locale_country: "CN".to_string(),
+            time_zone: "Asia/Shanghai".to_string(),
+            machine_name: "bWFjaGluZS0x".to_string(),
+        }
+    }
     fn alpha_session() -> (Arc<NetdiskClient>, Arc<Session>) {
-        let client = NetdiskClient::new("mock-alpha".to_string()).unwrap();
+        let client = NetdiskClient::new("mock-alpha".to_string(), None).unwrap();
         let session = client
             .connect(&AuthInput::Password {
                 account: "alpha@example.test".to_string(),
@@ -234,7 +327,7 @@ mod tests {
 
     #[test]
     fn unknown_provider_is_rejected() {
-        match NetdiskClient::new("no-such-provider".to_string()) {
+        match NetdiskClient::new("no-such-provider".to_string(), None) {
             Ok(_) => panic!("未知 Provider 必须失败"),
             Err(err) => assert!(matches!(err, NetdiskError::NotFound { .. }), "实际 {err:?}"),
         }
@@ -264,6 +357,33 @@ mod tests {
     }
 
     #[test]
+    fn client_fingerprint_uses_the_real_environment() {
+        let fingerprint = client_fingerprint("nutstore".to_string(), test_env())
+            .expect("环境完整时应能派生请求身份");
+        assert_eq!(
+            fingerprint.user_agent,
+            "NutstoreApp-Android-14-Pixel 8-4.26.5"
+        );
+        assert_eq!(fingerprint.accept_language, "zh_CN");
+    }
+
+    #[test]
+    fn client_fingerprint_rejects_incomplete_environment() {
+        let mut env = test_env();
+        env.machine_name = String::new();
+        let error =
+            client_fingerprint("nutstore".to_string(), env).expect_err("缺 machine_name 必须拒绝");
+        assert!(matches!(error, NetdiskError::InvalidArgument { .. }));
+    }
+
+    #[test]
+    fn client_fingerprint_rejects_unknown_provider() {
+        let error = client_fingerprint("mock-alpha".to_string(), test_env())
+            .expect_err("Mock 没有客户端画像");
+        assert!(matches!(error, NetdiskError::NotFound { .. }));
+    }
+
+    #[test]
     fn provider_ids_are_stable() {
         assert_eq!(
             provider_ids(),
@@ -279,7 +399,7 @@ mod tests {
     fn nutstore_client_is_created_without_any_request() {
         // 创建句柄与读 info 都不得发请求：真实传输层一旦被调用就会真的建连，
         // 而下面几步必须能在完全不触网的前提下返回。
-        let client = NetdiskClient::new("nutstore".to_string()).unwrap();
+        let client = NetdiskClient::new("nutstore".to_string(), Some(test_env())).unwrap();
         let info = client.info();
         assert_eq!(info.id, "nutstore");
         assert_eq!(info.display_name, "坚果云");
@@ -307,7 +427,7 @@ mod tests {
 
     #[test]
     fn nutstore_rejects_non_password_auth_before_any_request() {
-        let client = NetdiskClient::new("nutstore".to_string()).unwrap();
+        let client = NetdiskClient::new("nutstore".to_string(), Some(test_env())).unwrap();
         match client.connect(&AuthInput::ScanCode {
             ticket: "ticket".to_string(),
         }) {
@@ -341,7 +461,7 @@ mod tests {
 
     #[test]
     fn errors_cross_the_boundary_without_leaking_credentials() {
-        let client = NetdiskClient::new("mock-alpha".to_string()).unwrap();
+        let client = NetdiskClient::new("mock-alpha".to_string(), None).unwrap();
         let err = match client.connect(&AuthInput::Password {
             account: "alpha@example.test".to_string(),
             password: "totally-wrong".to_string(),

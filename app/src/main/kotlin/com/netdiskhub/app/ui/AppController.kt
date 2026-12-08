@@ -33,6 +33,11 @@ class AppController(
     private val lock = Any()
     private var session: SessionHandle? = null
     private var uiState = AppUiState()
+
+    // 人机验证是「同一次登录」的第二段，密码必须留到验证结束才能续接请求；
+    // 它只存在这个私有字段里，不进 AppUiState、不落盘、不打日志，
+    // 验证成功、取消、失败或退出登录时立刻清掉。
+    private var pendingChallenge: PendingLogin? = null
     private var listener: ((AppUiState) -> Unit)? = null
 
     // 已提交、已完成的后台任务数。一次登录会串起「登录 → 读目录」两段，
@@ -71,6 +76,35 @@ class AppController(
         val account = snapshot.account
         val password = snapshot.password
         submit { performLogin(account, password) }
+    }
+
+    /**
+     * 用户完成官方验证码交互后回调。
+     *
+     * 只接收官方组件给出的 ticket / 令牌，交给 Rust 侧继续原生登录协议；
+     * 这里不创建任何网页会话，也不把验证结果写进界面状态。
+     */
+    fun onVerificationSucceeded(ticket: String, token: String) {
+        val pending = synchronized(lock) { pendingChallenge }
+        if (pending == null) {
+            return
+        }
+        if (synchronized(lock) { uiState.verificationSubmitting }) {
+            return
+        }
+        update { it.copy(verificationSubmitting = true, verificationError = null) }
+        submit { performChallengeLogin(pending, ticket, token) }
+    }
+
+    /** 用户关闭验证窗口。不重试登录，也不把验证失败当成密码错误。 */
+    fun onVerificationDismissed() {
+        synchronized(lock) { pendingChallenge = null }
+        update { it.copy(verificationVisible = false, verificationSubmitting = false, verificationError = null) }
+    }
+
+    /** 验证组件本身出错（例如 H5 加载失败）。 */
+    fun onVerificationFailed(message: String) {
+        update { it.copy(verificationSubmitting = false, verificationError = message) }
     }
 
     /** 刷新当前目录：清空列表后按第一页重新取。 */
@@ -127,7 +161,10 @@ class AppController(
     /** 用户主动退出：关会话，清掉所有目录状态，回到登录页。 */
     fun logout() {
         val handle = synchronized(lock) { session }
-        synchronized(lock) { session = null }
+        synchronized(lock) {
+            session = null
+            pendingChallenge = null
+        }
         update { AppUiState() }
         if (handle != null) {
             submit { gateway.closeSession(handle) }
@@ -139,7 +176,10 @@ class AppController(
     /** ViewModel 销毁时释放：先尽可能关会话，再关掉网关持有的客户端。 */
     fun close() {
         val handle = synchronized(lock) { session }
-        synchronized(lock) { session = null }
+        synchronized(lock) {
+            session = null
+            pendingChallenge = null
+        }
         if (handle != null) {
             submit { gateway.closeSession(handle) }
         }
@@ -173,9 +213,53 @@ class AppController(
     private fun performLogin(account: String, password: String) {
         when (val result = gateway.openSession(providerId, AuthInput.Password(account, password))) {
             is UseCaseResult.Success -> onLoginSuccess(result.value)
-            is UseCaseResult.Failure -> onLoginFailure(result.error)
+            is UseCaseResult.Failure -> onLoginFailureOrChallenge(account, password, result.error)
         }
     }
+
+    /** 登录失败：需要人机验证时转入验证流程，其余情况按普通失败处理。 */
+    private fun onLoginFailureOrChallenge(account: String, password: String, error: UseCaseError) {
+        if (error.kind != ErrorKind.HUMAN_VERIFICATION_REQUIRED) {
+            onLoginFailure(error)
+            return
+        }
+        synchronized(lock) { pendingChallenge = PendingLogin(account, password) }
+        update {
+            it.copy(
+                loginInProgress = false,
+                loginError = null,
+                password = "",
+                verificationVisible = true,
+                verificationSubmitting = false,
+                verificationError = null,
+            )
+        }
+    }
+
+    private fun performChallengeLogin(pending: PendingLogin, ticket: String, token: String) {
+        val result = gateway.openSessionWithChallenge(
+            providerId,
+            AuthInput.Password(pending.account, pending.password),
+            ticket,
+            token,
+        )
+        synchronized(lock) { pendingChallenge = null }
+        when (result) {
+            is UseCaseResult.Success -> {
+                update { it.copy(verificationVisible = false, verificationSubmitting = false, verificationError = null) }
+                onLoginSuccess(result.value)
+            }
+            is UseCaseResult.Failure -> update {
+                it.copy(
+                    verificationSubmitting = false,
+                    verificationError = messageFor(result.error.kind, result.error.detail),
+                    password = "",
+                )
+            }
+        }
+    }
+
+    private data class PendingLogin(val account: String, val password: String)
 
     private fun onLoginSuccess(handle: SessionHandle) {
         val name = providerNameOf(handle)
