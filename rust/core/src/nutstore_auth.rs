@@ -158,25 +158,87 @@ impl NutstoreAuth {
                 detail: "账号与密码都不能为空".to_string(),
             });
         }
+        let request = self.build_login_request(account, password, two_factor_passcode, captcha)?;
+        let parsed = self.post_login(&request)?;
+        self.remember(account, parsed);
+        Ok(())
+    }
+
+    /// 组装登录请求：没有现成票据时先去取一张。
+    fn build_login_request(
+        &self,
+        account: &str,
+        password: &str,
+        two_factor_passcode: Option<&str>,
+        captcha: Option<CaptchaTicket>,
+    ) -> Result<LoginRequest, NetdiskError> {
         let mut request = LoginRequest::password_only(account, password);
         request.two_factor_passcode = two_factor_passcode.map(|v| v.to_string());
-        request.captcha = captcha;
+        request.captcha = match captcha {
+            Some(ticket) => Some(ticket),
+            None => self.fetch_captcha(account)?,
+        };
+        Ok(request)
+    }
+
+    /// 发出登录请求并解析响应；不改内部状态。
+    fn post_login(&self, request: &LoginRequest) -> Result<LoginResponse, NetdiskError> {
         let http: HttpRequest =
             request.to_http(&self.host, &self.user_agent, &self.accept_language);
         let response: HttpResponse = self.transport.execute(&http)?;
-        let parsed: LoginResponse =
-            nutstore_wire::parse_login_response(response.status, &response.body)?;
+        nutstore_wire::parse_login_response(response.status, &response.body)
+    }
+
+    /// 登录成功后记下凭据。
+    /// 服务端没回 userName 时用请求里的账号兜底（客户端同样行为）。
+    fn remember(&mut self, account: &str, parsed: LoginResponse) {
+        let user_name = if parsed.user_name.is_empty() {
+            account.to_string()
+        } else {
+            parsed.user_name
+        };
         self.state = AuthState::LoggedIn(NutstoreCredentials {
             token: parsed.token,
-            user_name: if parsed.user_name.is_empty() {
-                account.to_string()
-            } else {
-                parsed.user_name
-            },
+            user_name,
             uid: parsed.uid,
             machine_name: self.machine_name.clone(),
         });
-        Ok(())
+    }
+
+    /// 登录前先取人机验证票据。
+    ///
+    /// 顺序照官方客户端：fragment/bi.java:31-35 先 GET getLoginCaptchaV2 拿票据，
+    /// 再把 custom_ticket / exp / sig / reusable 塞进 loginV2 的请求体。
+    /// 票据查询参数里的账号是**原文**（w.java:332-343 直接 URLEncoder 后放进 un），
+    /// 不是 Base64；Base64 只用于登录请求体。
+    ///
+    /// 三种结果：
+    /// - 服务端要求网页验证码（needRealCaptcha=true）→ HumanVerificationRequired，
+    ///   本项目禁 WebView，不伪造通过；
+    /// - 拿到空票据 → 返回 None，走不带票据的 4 参登录路径；
+    /// - 取票据本身 5xx → 也走不带票据的路径，与官方 catch 分支一致
+    ///   （bi.java:36-42 只有 httpStatus >= 500 才回退，其余错误照常抛出）。
+    fn fetch_captcha(&self, account: &str) -> Result<Option<CaptchaTicket>, NetdiskError> {
+        let request = nutstore_wire::captcha_request(
+            &self.host,
+            account,
+            &self.user_agent,
+            &self.accept_language,
+        );
+        let response = self.transport.execute(&request)?;
+        if response.status >= 500 {
+            return Ok(None);
+        }
+        let ticket = nutstore_wire::parse_captcha_response(response.status, &response.body)?;
+        if ticket.need_real_captcha {
+            return Err(NetdiskError::HumanVerificationRequired {
+                detail: "坚果云要求先完成网页人机验证才能登录".to_string(),
+            });
+        }
+        if ticket.custom_ticket.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(ticket))
     }
 
     /// 构造 Authorization 头；未登录返回 `InvalidSession`。
@@ -211,7 +273,23 @@ mod tests {
     use super::*;
     use crate::http::{FailingTransport, RecordingTransport};
 
-    fn adapter(responses: Vec<HttpResponse>) -> NutstoreAuth {
+    /// 票据响应的最小合法形态：有票据、不要求网页验证码。
+    fn captcha_body() -> String {
+        r#"{"custom_ticket":"ct-1","exp":1700000000,"sig":"sig-1","reusable":false,"needRealCaptcha":false}"#
+            .to_string()
+    }
+
+    /// 登录两跳：先取票据，再 POST 登录。responses 里只写登录的一次响应。
+    fn adapter(login: Vec<HttpResponse>) -> NutstoreAuth {
+        let mut responses = vec![HttpResponse::ok(captcha_body())];
+        responses.extend(login);
+        NutstoreAuth::new(
+            Arc::new(RecordingTransport::new(responses)),
+            nutstore_wire::user_agent("14", "Pixel 8", "4.26.5"),
+        )
+    }
+
+    fn adapter_with(responses: Vec<HttpResponse>) -> NutstoreAuth {
         NutstoreAuth::new(
             Arc::new(RecordingTransport::new(responses)),
             nutstore_wire::user_agent("14", "Pixel 8", "4.26.5"),
@@ -351,6 +429,114 @@ mod tests {
         let rendered = format!("{creds:?}");
         assert!(!rendered.contains("super-secret-token-value"), "{rendered}");
         assert!(rendered.contains("token_len"), "{rendered}");
+    }
+
+    #[test]
+    fn login_prefetches_a_captcha_ticket_and_carries_it_in_the_body() {
+        let transport = Arc::new(RecordingTransport::new(vec![
+            HttpResponse::ok(captcha_body()),
+            HttpResponse::ok(br#"{"token":"tok-1","userName":"alice","uid":"42"}"#.to_vec()),
+        ]));
+        let mut auth = NutstoreAuth::new(transport.clone(), "NutstoreApp-Android-14-Pixel-4.26.5");
+        auth.connect_with_password("alice@example.test", "alpha-pass-123", None, None)
+            .expect("登录应成功");
+        let requests = transport.recorded();
+        assert_eq!(requests.len(), 2, "先取票据再登录");
+        assert_eq!(requests[0].method.as_str(), "GET");
+        assert_eq!(
+            requests[0].url,
+            "https://app.jianguoyun.com/mcmd/getLoginCaptchaV2?un=alice%40example.test"
+        );
+        let body = requests[1].body_text().expect("登录请求必须有 body");
+        assert!(body.contains(r#""custom_ticket":"ct-1""#), "{body}");
+        assert!(body.contains(r#""exp":1700000000"#), "{body}");
+        assert!(body.contains(r#""sig":"sig-1""#), "{body}");
+        assert!(body.contains(r#""reusable":false"#), "{body}");
+        assert!(
+            !body.contains(r#""ticket":"#),
+            "没有挑战票据时不得写 ticket 键：{body}"
+        );
+    }
+
+    #[test]
+    fn empty_captcha_ticket_falls_back_to_the_plain_login_body() {
+        let transport = Arc::new(RecordingTransport::new(vec![
+            HttpResponse::ok(br#"{"custom_ticket":"","exp":0,"sig":"","reusable":false}"#.to_vec()),
+            HttpResponse::ok(br#"{"token":"tok-1","userName":"alice","uid":"42"}"#.to_vec()),
+        ]));
+        let mut auth = NutstoreAuth::new(transport.clone(), "UA");
+        auth.connect_with_password("alice@example.test", "alpha-pass-123", None, None)
+            .expect("登录应成功");
+        let body = transport.recorded()[1]
+            .body_text()
+            .expect("登录请求必须有 body")
+            .to_string();
+        assert!(!body.contains("custom_ticket"), "{body}");
+        assert!(
+            body.contains(r#""userName":"YWxpY2VAZXhhbXBsZS50ZXN0""#),
+            "{body}"
+        );
+    }
+
+    #[test]
+    fn web_captcha_demand_is_reported_without_attempting_a_login() {
+        let transport = Arc::new(RecordingTransport::new(vec![HttpResponse::ok(
+            br#"{"custom_ticket":"ct","needRealCaptcha":true}"#.to_vec(),
+        )]));
+        let mut auth = NutstoreAuth::new(transport.clone(), "UA");
+        let error = auth
+            .connect_with_password("alice@example.test", "alpha-pass-123", None, None)
+            .expect_err("要求网页验证码时必须明确失败");
+        assert!(matches!(
+            error,
+            NetdiskError::HumanVerificationRequired { .. }
+        ));
+        assert_eq!(transport.request_count(), 1, "不得继续发登录请求");
+    }
+
+    #[test]
+    fn captcha_failure_with_5xx_falls_back_to_the_plain_login() {
+        let transport = Arc::new(RecordingTransport::new(vec![
+            HttpResponse::with_status(503, b"oops".to_vec()),
+            HttpResponse::ok(br#"{"token":"tok-1","userName":"alice","uid":"42"}"#.to_vec()),
+        ]));
+        let mut auth = NutstoreAuth::new(transport.clone(), "UA");
+        auth.connect_with_password("alice@example.test", "alpha-pass-123", None, None)
+            .expect("取票据 5xx 时按官方行为回退");
+        assert_eq!(transport.request_count(), 2);
+    }
+
+    #[test]
+    fn captcha_failure_with_4xx_surfaces_the_error() {
+        let transport = Arc::new(RecordingTransport::new(vec![HttpResponse::with_status(
+            400,
+            br#"{"errorCode":"IllegalArgument","detailMsg":"un is blank"}"#.to_vec(),
+        )]));
+        let mut auth = NutstoreAuth::new(transport.clone(), "UA");
+        let error = auth
+            .connect_with_password("alice@example.test", "alpha-pass-123", None, None)
+            .expect_err("4xx 必须直接失败");
+        assert!(matches!(error, NetdiskError::InvalidArgument { .. }));
+        assert_eq!(transport.request_count(), 1);
+    }
+
+    #[test]
+    fn supplied_captcha_skips_the_prefetch_request() {
+        let mut auth = adapter_with(vec![HttpResponse::ok(
+            br#"{"token":"tok-1","userName":"alice","uid":"42"}"#.to_vec(),
+        )]);
+        let ticket = CaptchaTicket {
+            custom_ticket: "ct-1".to_string(),
+            exp: 1700000000,
+            sig: "sig-1".to_string(),
+            ..CaptchaTicket::default()
+        };
+        auth.connect_with_password("alice@example.test", "alpha-pass-123", None, Some(ticket))
+            .expect("登录应成功");
+        assert_eq!(
+            auth.state().credentials().map(|c| c.token.as_str()),
+            Some("tok-1")
+        );
     }
 
     #[test]

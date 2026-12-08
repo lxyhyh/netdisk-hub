@@ -5,8 +5,8 @@
 //! - **不做任何真实网络请求**：`HttpTransport` 由调用方注入，测试用
 //!   [`crate::http::RecordingTransport`] 回放脱敏固定响应；
 //! - 不把未知的服务端行为写成事实：短信 / 扫码登录在静态证据里协议不完整，
-//!   明确返回 `Unsupported`；下载续传是否被服务端接受属待确认，因此
-//!   `resume_from > 0` 时不假装支持，直接给 `Unsupported`；
+//!   明确返回 `Unsupported`；续传（下载的 Range 与上传的分片续传）是否被服务端接受属待确认，因此
+//!   两个方向的 `resume_from > 0` 都不假装支持，直接给 `Unsupported`；
 //! - 凭据只在会话表内部保存，`Debug` 不出现 token。
 
 use std::collections::BTreeMap;
@@ -319,6 +319,14 @@ impl ProviderBackend for NutstoreBackend {
                 detail: "覆盖上传依赖尚未确认的 pup=1 语义，暂不开放".to_string(),
             });
         }
+        // 断点续传在上传方向同样依赖分片协议：分片未确认前，既不能跳过本地前缀，
+        // 也不能把 resumed_from 假装成 0 返回。与 download 保持对称，先拒绝再动手。
+        if options.resume_from > 0 {
+            return Err(NetdiskError::Unsupported {
+                detail: "坚果云的上传断点续传依赖尚未确认的分片协议，暂不支持指定续传起点"
+                    .to_string(),
+            });
+        }
         let bytes = local_file::payload_size(from, files::MAX_UPLOAD_BYTES)?;
         self.with_session(session, |state| {
             let request = files::upload_request(
@@ -544,6 +552,12 @@ mod tests {
         .concat()
     }
 
+    /// 票据响应的最小合法形态（字段名与 CaptchaResponse.java:7-13 一致）。
+    fn captcha_body() -> String {
+        r#"{"custom_ticket":"ct-1","exp":1700000000,"sig":"sig-1","reusable":false,"needRealCaptcha":false}"#
+            .to_string()
+    }
+
     fn login_body() -> String {
         r#"{"token":"tok-1","userName":"alice","uid":"42"}"#.to_string()
     }
@@ -551,7 +565,9 @@ mod tests {
     /// 登录 + 用户信息两跳之后的失败点：给一个已登录的 backend，
     /// 后面还能追加 responses。
     fn logged_in(extra: Vec<HttpResponse>) -> (NutstoreBackend, Arc<RecordingTransport>) {
+        // 登录现在是三跳：取人机验证票据 -> POST loginV2 -> GET getUserInfoV3。
         let mut responses = vec![
+            HttpResponse::ok(captcha_body()),
             HttpResponse::ok(login_body()),
             HttpResponse::ok(user_info_body()),
         ];
@@ -588,23 +604,28 @@ mod tests {
     fn connect_sends_a_login_request_then_reads_user_info() {
         let (_, transport) = logged_in(Vec::new());
         let requests = transport.recorded();
-        assert_eq!(requests.len(), 2);
-        assert_eq!(requests[0].url, "https://app.jianguoyun.com/mcmd/loginV2");
-        assert_eq!(requests[0].method.as_str(), "POST");
-        let body = requests[0].body_text().expect("登录请求必须有 body");
+        assert_eq!(requests.len(), 3, "取票据 1 + 登录 1 + 用户信息 1");
+        assert_eq!(
+            requests[0].url,
+            "https://app.jianguoyun.com/mcmd/getLoginCaptchaV2?un=alpha%40example.test"
+        );
+        assert_eq!(requests[0].method.as_str(), "GET");
+        assert_eq!(requests[1].url, "https://app.jianguoyun.com/mcmd/loginV2");
+        assert_eq!(requests[1].method.as_str(), "POST");
+        let body = requests[1].body_text().expect("登录请求必须有 body");
         assert!(body.contains("\"userName\":\"YWxwaGFAZXhhbXBsZS50ZXN0\""));
         assert_eq!(
-            requests[1].url,
+            requests[2].url,
             "https://app.jianguoyun.com/cmd/getUserInfoV3"
         );
-        assert_eq!(requests[1].method.as_str(), "GET");
+        assert_eq!(requests[2].method.as_str(), "GET");
     }
 
     #[test]
     fn authorization_header_uses_user_name_machine_name_and_plain_token() {
         let (_, transport) = logged_in(Vec::new());
         let requests = transport.recorded();
-        let header = requests[1]
+        let header = requests[2]
             .header("authorization")
             .expect("必须带 Authorization");
         let expected = format!(
@@ -717,9 +738,13 @@ mod tests {
         assert_eq!(page.entries[1].name, "b.txt");
         assert!(!page.has_more);
         let requests = transport.recorded();
-        assert_eq!(requests.len(), 4, "登录 1 + 用户信息 1 + 列目录 2");
-        assert!(!requests[2].url.contains("marker="));
-        assert!(requests[3].url.contains("marker=a.txt"));
+        assert_eq!(
+            requests.len(),
+            5,
+            "取票据 1 + 登录 1 + 用户信息 1 + 列目录 2"
+        );
+        assert!(!requests[3].url.contains("marker="));
+        assert!(requests[4].url.contains("marker=a.txt"));
     }
 
     #[test]
@@ -766,7 +791,11 @@ mod tests {
             .list(&ghost, &root(), &ListOptions::default())
             .expect_err("未知句柄必须失败");
         assert!(matches!(error, NetdiskError::InvalidSession { .. }));
-        assert_eq!(transport.request_count(), 2, "只应有登录与用户信息两次请求");
+        assert_eq!(
+            transport.request_count(),
+            3,
+            "只应有取票据、登录与用户信息三次请求"
+        );
     }
 
     #[test]
@@ -870,7 +899,7 @@ mod tests {
             .rename(&session, &from, &to)
             .expect_err("跨目录必须拒绝");
         assert!(matches!(error, NetdiskError::InvalidArgument { .. }));
-        assert_eq!(transport.request_count(), 2);
+        assert_eq!(transport.request_count(), 3);
     }
 
     #[test]
@@ -935,8 +964,47 @@ mod tests {
             NetdiskError::Unsupported { detail } => assert!(detail.contains("pup=1"), "{detail}"),
             other => panic!("应返回 Unsupported，实际 {other:?}"),
         }
-        assert_eq!(transport.request_count(), 2, "只应有登录与用户信息两次请求");
+        assert_eq!(
+            transport.request_count(),
+            3,
+            "只应有取票据、登录与用户信息三次请求"
+        );
         let _ = std::fs::remove_file(&local);
+    }
+
+    #[test]
+    fn resume_upload_is_rejected_before_reading_the_file_or_sending_anything() {
+        let (backend, transport) = logged_in(Vec::new());
+        let session = SessionContext {
+            id: "nutstore-1".to_string(),
+        };
+        // 故意给一个不存在的本地路径：如果防护发生在读文件之后，这里会先报
+        // InvalidArgument（文件不存在），能直接暴露顺序错误。
+        let missing = std::env::temp_dir().join("netdiskhub-nutstore-resume-never-read.bin");
+        let _ = std::fs::remove_file(&missing);
+        let remote = RemotePath::parse("/up.bin").expect("路径");
+        let error = backend
+            .upload(
+                &session,
+                &missing,
+                &remote,
+                &TransferOpts {
+                    overwrite: false,
+                    resume_from: 1024,
+                },
+            )
+            .expect_err("分片协议未确认前不能声称支持上传续传");
+        match error {
+            NetdiskError::Unsupported { detail } => {
+                assert!(detail.contains("分片"), "{detail}");
+            }
+            other => panic!("应返回 Unsupported，实际 {other:?}"),
+        }
+        assert_eq!(
+            transport.request_count(),
+            3,
+            "只应有取票据、登录与用户信息三次请求，续传请求不得发出"
+        );
     }
 
     #[test]

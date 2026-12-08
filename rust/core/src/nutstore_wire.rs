@@ -38,7 +38,7 @@ pub const UA_PREFIX: &str = "NutstoreApp-Android";
 /// 登录请求的输入。
 ///
 /// 除了账号密码，其余字段都只在「服务端要求人机验证」时才有值；
-/// 没有票据时按客户端行为省略 tfPasscode，其余字段发空值。
+/// 没有票据时按客户端行为省略 tfPasscode 与整组票据字段。
 #[derive(Debug, Clone, Default)]
 pub struct LoginRequest {
     pub account: String,
@@ -60,6 +60,12 @@ pub struct CaptchaTicket {
     pub sig: String,
     /// reusable：票据是否可重复使用。
     pub reusable: bool,
+    /// needRealCaptcha：服务端要求走网页验证码才放行。
+    ///
+    /// 证据：connection/CaptchaResponse.java:10 的 needRealCaptcha 字段，
+    /// 消费点 v2/ui/login/f.java:31 等。为 true 时官方客户端会弹腾讯验证码
+    /// WebView；本项目禁 WebView，只能如实返回 HumanVerificationRequired。
+    pub need_real_captcha: bool,
     /// ticket / randstr：腾讯验证码的回传字段，没有时为空。
     pub ticket: String,
     pub randstr: String,
@@ -86,8 +92,8 @@ impl LoginRequest {
 
     /// 构造请求体 JSON。
     ///
-    /// 字段顺序与客户端一致：userName、password、（tfPasscode）、custom_ticket、
-    /// exp、sig、reusable、ticket、randstr。顺序不影响 JSON 语义，但保持与
+    /// 字段顺序与客户端一致：userName、password、（tfPasscode）、（custom_ticket、
+    /// exp、sig、reusable、ticket、randstr）。顺序不影响 JSON 语义，但保持与
     /// 客户端一致便于比对抓包。
     ///
     /// 注意：userName 与 password **只做 Base64，不做哈希**。
@@ -115,21 +121,40 @@ impl LoginRequest {
             // 客户端只在非空时才写这个字段。
             push_field(&mut out, "tfPasscode", code, true);
         }
-        let empty = CaptchaTicket::default();
-        let ticket = self.captcha.as_ref().unwrap_or(&empty);
-        push_field(&mut out, "custom_ticket", &ticket.custom_ticket, true);
-        push_raw(&mut out, "exp", &ticket.exp.to_string(), true);
-        push_field(&mut out, "sig", &ticket.sig, true);
+        self.push_captcha(&mut out);
+        out.push('}');
+        out
+    }
+
+    /// 票据字段：只有真的取到票据时才写。
+    ///
+    /// 证据：connection/w.java 有两条构造路径。带票据的 10 参重载
+    /// (w.java:171-196) 把 custom_ticket / exp / sig / reusable / ticket /
+    /// randstr 一并写入；不带票据的 4 参重载 (w.java:198-210) 只写
+    /// userName / password / tfPasscode，这几个键根本不出现。
+    /// 早先版本无条件发空串票据，被服务端判成 IllegalArgument
+    /// (custom_ticket is blank)，本轮真实登录失败即源于此。
+    fn push_captcha(&self, out: &mut String) {
+        let Some(ticket) = self.captcha.as_ref() else {
+            return;
+        };
+        push_field(out, "custom_ticket", &ticket.custom_ticket, true);
+        push_raw(out, "exp", &ticket.exp.to_string(), true);
+        push_field(out, "sig", &ticket.sig, true);
         push_raw(
-            &mut out,
+            out,
             "reusable",
             if ticket.reusable { "true" } else { "false" },
             true,
         );
-        push_field(&mut out, "ticket", &ticket.ticket, true);
-        push_field(&mut out, "randstr", &ticket.randstr, true);
-        out.push('}');
-        out
+        // ticket / randstr 只在网页验证码挑战后才有值；官方 10 参重载传 null，
+        // JSON 助手对 null 是「删掉这个键」，所以空值也照做。
+        if !ticket.ticket.is_empty() {
+            push_field(out, "ticket", &ticket.ticket, true);
+        }
+        if !ticket.randstr.is_empty() {
+            push_field(out, "randstr", &ticket.randstr, true);
+        }
     }
 
     /// 构造 HTTP 请求。
@@ -169,6 +194,69 @@ fn push_raw(out: &mut String, key: &str, raw_value: &str, comma: bool) {
     out.push_str(key);
     out.push_str("\":");
     out.push_str(raw_value);
+}
+
+/// 登录取人机验证票据的请求。
+///
+/// 证据：connection/w.java:332-343 把账号原文放进查询参数 un 后发 GET。
+/// 组合关系见 fragment/bi.java:31-35：先取票据，再把 custom_ticket / exp /
+/// sig / reusable 塞进 loginV2 的请求体。
+pub fn captcha_request(
+    host: &str,
+    account: &str,
+    user_agent: &str,
+    accept_language: &str,
+) -> HttpRequest {
+    let query = format!("un={}", crate::nutstore_files::percent_encode(account));
+    HttpRequest {
+        method: HttpMethod::Get,
+        url: format!("https://{host}{PATH_LOGIN_CAPTCHA}?{query}"),
+        headers: vec![
+            ("User-Agent".to_string(), user_agent.to_string()),
+            ("Accept-Language".to_string(), accept_language.to_string()),
+        ],
+        body: None,
+    }
+}
+
+/// 解析票据响应。
+///
+/// 字段来自 connection/CaptchaResponse.java:7-13 的 Gson 注解与字段名：
+/// custom_ticket / exp / sig / reusable / needRealCaptcha。
+/// ticket 与 randstr 只在网页验证码挑战后回填，这里保持为空。
+pub fn parse_captcha_response(status: u16, body: &[u8]) -> Result<CaptchaTicket, NetdiskError> {
+    let text = String::from_utf8_lossy(body);
+    if status >= 400 {
+        return Err(map_error_response(status, &text));
+    }
+    let parsed = json::parse(&text).map_err(|err| NetdiskError::Internal {
+        detail: format!("取人机验证票据的响应不是合法 JSON：{err}"),
+    })?;
+    let field = |name: &str| {
+        parsed
+            .get(name)
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    Ok(CaptchaTicket {
+        custom_ticket: field("custom_ticket"),
+        exp: parsed
+            .get("exp")
+            .and_then(|value| value.as_i64())
+            .unwrap_or(0),
+        sig: field("sig"),
+        reusable: parsed
+            .get("reusable")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false),
+        need_real_captcha: parsed
+            .get("needRealCaptcha")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false),
+        ticket: String::new(),
+        randstr: String::new(),
+    })
 }
 
 /// 构造 User-Agent。
@@ -329,6 +417,13 @@ pub(crate) fn map_error_response(status: u16, text: &str) -> NetdiskError {
             detail: format!("服务端返回 HTTP {status}，响应体没有错误信封"),
         };
     }
+    // IllegalArgument 是通用参数错误（RequestException.java:20），不属六类
+    // 认证/风控语义，单列一支映射成参数错误，让调用方能看见服务端的原话。
+    // 不收进 ENVELOPE_CODES：多一个 match 分支会把 map_known_error 的圈
+    // 复杂度推过门禁阈值 6。
+    if code == "IllegalArgument" {
+        return NetdiskError::invalid_argument(describe(&code, &detail, "服务端拒绝了请求参数"));
+    }
     match envelope_kind(&code) {
         Some(kind) => map_known_error(&code, &detail, kind),
         None => NetdiskError::Internal {
@@ -373,9 +468,11 @@ mod tests {
     }
 
     #[test]
-    fn body_always_carries_captcha_fields_even_without_ticket() {
-        let request = LoginRequest::password_only("u", "p");
-        let body = request.body();
+    fn body_omits_the_captcha_group_when_there_is_no_ticket() {
+        // 官方不带票据的 4 参重载（w.java:198-210）根本不写这组字段。
+        // 早先版本无条件发空串票据，服务端回
+        // IllegalArgument（custom_ticket is blank），真实登录因此失败。
+        let body = LoginRequest::password_only("u", "p").body();
         for key in [
             "custom_ticket",
             "exp",
@@ -384,10 +481,28 @@ mod tests {
             "ticket",
             "randstr",
         ] {
-            assert!(body.contains(key), "缺少字段 {key}：{body}");
+            assert!(!body.contains(key), "不应出现字段 {key}：{body}");
         }
-        assert!(body.contains("\"exp\":0"));
-        assert!(body.contains("\"reusable\":false"));
+    }
+
+    #[test]
+    fn body_carries_the_captcha_group_only_when_a_ticket_exists() {
+        let mut request = LoginRequest::password_only("u", "p");
+        request.captcha = Some(CaptchaTicket {
+            custom_ticket: "ct-1".to_string(),
+            exp: 1700000000,
+            sig: "sig-1".to_string(),
+            reusable: true,
+            ..CaptchaTicket::default()
+        });
+        let body = request.body();
+        assert!(body.contains("\"custom_ticket\":\"ct-1\""), "{body}");
+        assert!(body.contains("\"exp\":1700000000"), "{body}");
+        assert!(body.contains("\"sig\":\"sig-1\""), "{body}");
+        assert!(body.contains("\"reusable\":true"), "{body}");
+        // 没有挑战票据时 ticket / randstr 不出现。
+        assert!(!body.contains("\"ticket\":"), "{body}");
+        assert!(!body.contains("randstr"), "{body}");
     }
 
     #[test]
