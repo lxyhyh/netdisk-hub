@@ -2408,6 +2408,10 @@ Kotlin（`app/src/main/kotlin/com/netdiskhub/app/`）：
 | test | 48159188286 | success | Kotlin JVM 98 条全绿 |
 | rust | quality-gate 的 rust job | success | 208 条（186 单元 + 22 回环）全绿 |
 | quality-gate | 48160855465 | success（两个 job） | lint exit=0；kotlin totals: tests=98 failures=0 errors=0 skipped=0；crap: methods=305 over_threshold=0 threshold=6.00；rust totals: suites=4 passed=208 failed=0 |
+| build（真机反馈修复后） | 48206351906 | success | BUILD SUCCESSFUL；仪器测试 41 条全绿；APK artifact app-debug-apk id 16239156960，13327303 B |
+| test（真机反馈修复后） | 48206351837 | success | Kotlin JVM 103 条全绿 |
+| rust（真机反馈修复后） | 48206351855 | success | 221 条（199 单元 + 22 回环）全绿 |
+| quality-gate（真机反馈修复后） | 48206422312 | success（两个 job） | lint exit=0；android CRAP 0 超标；rust CRAP 373 个函数 0 超标 |
 
 ### CI 期间发现并修复的三个问题
 

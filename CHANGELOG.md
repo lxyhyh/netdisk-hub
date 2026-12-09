@@ -36,7 +36,8 @@
 
 #### 说明
 
-- 本批**未提交、未跑 CI**，所有编译与测试结论以 CI 为准。
+- CI 实测（commit e6fa69d）：`build` run 48206351906 success（仪器测试 41 条、APK artifact id 16239156960 / 13327303 B）、`test` run 48206351837 success（Kotlin JVM 103 条）、`rust` run 48206351855 success（221 条 = 199 单元 + 22 回环）、`quality-gate` run 48206422312 success（android 与 rust 两个 job，CRAP 0 超标）。
+- 过程中修了两处自身缺陷：`NetdiskHubApp.kt` 两行 import 被拼在一起导致语法错误（commit 64ddfb2）；`Json::as_text` 覆盖不足使 CRAP 7.9 超标（commit e6fa69d 补全分支用例）。
 - `permission` 键缺失时按「未声明过滤条件」处理（`is_readable()` = true），不静默判成无权限；官方 `Permission.fromId` 遇未知 id 抛异常属服务端行为差异，仍标待确认。
 ### T-206：官方 Android 客户端环境复刻与跨网盘风控适配（2026-12-09）
 
