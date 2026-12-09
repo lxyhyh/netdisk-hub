@@ -597,6 +597,33 @@ mod tests {
     }
 
     #[test]
+    fn as_text_accepts_every_scalar_and_rejects_containers() {
+        // 官方 m2815h 用 obj.toString()：字符串、数字、布尔都能当文本读，
+        // 只有 null 与数组/对象没有合理文本形式。
+        let value = parse(r#"{"s":"abc","i":42,"n":1.5,"b":true,"z":null,"a":[1],"o":{"k":1}}"#)
+            .expect("应解析成功");
+        assert_eq!(
+            value.get("s").and_then(Json::as_text).as_deref(),
+            Some("abc")
+        );
+        assert_eq!(
+            value.get("i").and_then(Json::as_text).as_deref(),
+            Some("42")
+        );
+        assert_eq!(
+            value.get("n").and_then(Json::as_text).as_deref(),
+            Some("1.5")
+        );
+        assert_eq!(
+            value.get("b").and_then(Json::as_text).as_deref(),
+            Some("true")
+        );
+        assert_eq!(value.get("z").and_then(Json::as_text), None);
+        assert_eq!(value.get("a").and_then(Json::as_text), None);
+        assert_eq!(value.get("o").and_then(Json::as_text), None);
+        assert_eq!(value.get("missing").and_then(Json::as_text), None);
+    }
+    #[test]
     fn parses_nested_objects_arrays_and_literals() {
         let text = r#"{"sandboxes":[{"sandboxId":1,"isDefault":true},{"sandboxId":2,"isDefault":false}],"total":null}"#;
         let value = parse(text).expect("应解析成功");
