@@ -32,6 +32,12 @@ interface ProviderGateway : AutoCloseable {
 
     fun closeSession(handle: SessionHandle): UseCaseResult<Unit>
 
+    /** 可切换的网盘空间；只有多空间 Provider 会返回非空列表。 */
+    fun spaces(handle: SessionHandle): UseCaseResult<List<SpaceView>>
+
+    /** 切换会话使用的空间；不发网络请求。 */
+    fun selectSpace(handle: SessionHandle, spaceId: String): UseCaseResult<Unit>
+
     fun listFiles(
         handle: SessionHandle,
         path: String,

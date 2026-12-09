@@ -2417,6 +2417,40 @@ Kotlin（`app/src/main/kotlin/com/netdiskhub/app/`）：
 | quality-gate rust job 报 provider_info CRAP=30.0 且零覆盖、uuid_bytes CRAP=8.0、NetdiskClient::new CRAP=6.0 | 新导出函数没有测试；uuid_bytes 分支过密 | 抽出 unknown_provider() 与 backend_of() 供三处共用并补 7 条测试；uuid_bytes 拆出 fill_nibbles / absorb / put_nibble |
 | quality-gate android job 报 AppControllerTest.repeatedClicksWhileLoggingInAreIgnored 断言失败 | 该用例 login() 后立刻读 loginInProgress，后台线程在慢机器上已经跑完，属于用例自身竞态 | 改为用 CountDownLatch 把首次登录卡在后台线程，再补两次点击，断言不再依赖线程调度速度 |
 
+### 真机反馈修复（2026-12-09）
+
+真机首次跑通后用户反馈两条：登录后看不到自己的文件（只看到官方下发的两个示例 PDF）、界面「白茫茫一片」没有可用的视觉层次。以下为对应修改，**尚未提交 CI 验证**。
+
+#### 问题一：文件列表与自己的内容不一致
+
+| 环节 | 静态证据 | 改动 |
+|---|---|---|
+| JSON 取值过严 | 官方 `utils/json/h.java` 的 `m2801D`/`m2800D` 接受 Number 与字符串数字；`H(String)` 接受 Boolean 与字符串 `"true"`/`"false"`（equalsIgnoreCase）；`m2815h` 直接 `toString()` | `json.rs` 新增 `as_i64_lenient` / `as_bool_lenient` / `as_text`；`nutstore_files.rs` 的 sandboxId / magic / permission / isDefault / size / mtime / version / truncated 全部改走宽松读取 |
+| 空间权限未过滤 | 官方 `connection/i.java:659-712` 在 `injectJsonObject` 之后按 `permission.isReadable() \| isWriteOnly() \| isPreviewOnly()` 过滤；`dao/NSSandbox.java:466-468` 的 `isReadable()` = READ_ONLY / READ_WRITE / MANAGE | `Sandbox` 新增 `permission: Option<u32>` 与 `is_readable()` / `is_visible()`；`parse_sandboxes` 过滤不可见空间；`default_sandbox()` 只认可读空间 |
+| 默认空间找不到时静默乱选 | 官方 `delegate/xa.java:32-37` 只认 `isDefault()`，找不到返回 null | 没有 isDefault 时退到**第一个可读**空间，绝不选只写或仅预览 |
+| 无法切换空间 | 官方有 `v2/ui/sandbox/` 整套多空间入口 | 新增 `Space` 模型、`ProviderBackend::spaces/select_space`、FFI `NetdiskClient.spaces/selectSpace`、Kotlin `SpaceView` 与界面下拉切换 |
+
+关键取舍：`permission` 缺失（键不存在）时 `is_readable()` 返回 **true**。官方 `Permission.fromId` 遇到未知 id 抛异常，属服务端行为差异、标记待确认；没有证据说明它不可读，就不能把用户文件藏起来。
+
+#### 问题二：界面可用性
+
+- 新增 `ui/theme/NetdiskTheme.kt`：Material 3 `lightColorScheme` 自定义配色（不引第三方 UI 库，符合 `docs/design/UI_DIRECTION.md` 非目标）。
+- `NetdiskHubApp.kt` 重写：`Scaffold` + `TopAppBar`（空间切换 / 上级 / 刷新 / 退出）、条目行改为「图标容器 + 两行文字 + 下载进度」、列表项分隔线、空目录与错误两套明确面板、加载更多改为整宽按钮、提示条改用 `Card`。
+- 登录页由贴顶改为留白 + 标题 + 说明 + 两个输入框 + 整宽登录按钮。
+
+#### 新增测试（Rust）
+
+`sandbox_permission_decides_readability`、`missing_permission_is_treated_as_unknown_not_as_denied`、`default_sandbox_skips_unreadable_ones`、`unreadable_only_account_reports_not_found`、`user_info_tolerates_string_encoded_numbers_and_booleans`、`user_info_drops_spaces_with_an_unknown_permission_id`、`spaces_list_only_readable_ones_and_name_the_default`、`listing_spaces_sends_no_request`、`selecting_a_space_redirects_following_requests_to_it`、`selecting_an_unknown_space_is_reported_without_touching_the_session`、`selecting_a_space_on_a_foreign_session_is_rejected`、`single_space_account_reports_exactly_one_space`。
+
+#### 新增测试（Kotlin JVM）
+
+`spacesAreLoadedAfterLoginWithoutBlockingTheListing`、`spaceListingFailureDoesNotBlockTheDirectory`、`selectingASpaceReloadsTheRootDirectory`、`selectingTheCurrentSpaceDoesNothing`、`failedSpaceSelectionKeepsTheCurrentSpace`。
+
+#### 仍未验证
+
+- 真实账号下 `permission` 字段的实际取值与官方过滤结果是否一致。
+- 多空间账号在真机上切换后能否读到期望的目录。
+- 上述界面改动在真机上的实际观感。
 ### 仍未验证
 
 - 真实服务端是否仍返回 needRealCaptcha。

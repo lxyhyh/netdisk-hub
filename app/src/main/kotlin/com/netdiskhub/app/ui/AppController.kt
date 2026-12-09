@@ -127,6 +127,25 @@ class AppController(
         reload()
     }
 
+    /**
+     * 切换空间（坚果云的 sandbox：个人 / 团队 / 共享）。
+     *
+     * 只有 selectSpace 成功后才把 currentSpaceId 改过去，失败时保持原空间并给出错误，
+     * 避免界面显示的空间与实际列目录用的空间不一致。
+     */
+    fun selectSpace(spaceId: String) {
+        val snapshot = state()
+        if (snapshot.currentSpaceId == spaceId) {
+            return
+        }
+        val handle = synchronized(lock) { session }
+        if (handle == null) {
+            notify(UiNotice(sessionMissingMessage(), true))
+            return
+        }
+        submit { performSelectSpace(handle, spaceId) }
+    }
+
     /** 继续加载下一页；游标与 hasMore 原样来自上页响应，不做猜测。 */
     fun loadMore() {
         val snapshot = state()
@@ -274,7 +293,34 @@ class AppController(
                 trail = rootTrail(),
             )
         }
+        submit { performSpaces(handle) }
         reload()
+    }
+
+    /**
+     * 读取可切换空间。失败不阻塞目录：这只是一条补充信息，
+     * 拿不到就退回单空间行为，而不是把用户挡在登录页外。
+     */
+    private fun performSpaces(handle: SessionHandle) {
+        val listed = when (val result = gateway.spaces(handle)) {
+            is UseCaseResult.Success -> result.value
+            is UseCaseResult.Failure -> return
+        }
+        val entries = listed.map { SpaceEntry(it.id, it.name, it.isDefault) }
+        val fallback = entries.firstOrNull { it.isDefault }?.id ?: entries.firstOrNull()?.id
+        update { it.copy(spaces = entries, currentSpaceId = it.currentSpaceId ?: fallback) }
+    }
+
+    private fun performSelectSpace(handle: SessionHandle, spaceId: String) {
+        when (val result = gateway.selectSpace(handle, spaceId)) {
+            is UseCaseResult.Success -> {
+                update { it.copy(currentSpaceId = spaceId, trail = rootTrail()) }
+                reload()
+            }
+            is UseCaseResult.Failure -> update {
+                it.copy(listError = messageFor(result.error.kind, result.error.detail))
+            }
+        }
     }
 
     private fun onLoginFailure(error: UseCaseError) {

@@ -16,7 +16,7 @@ use crate::http::HttpTransport;
 use crate::mock_alpha::MockAlpha;
 use crate::mock_beta::MockBeta;
 use crate::model::{
-    AuthInput, ListOptions, Page, ProviderInfo, Quota, RemoteFile, RemotePath, TransferOpts,
+    AuthInput, ListOptions, Page, ProviderInfo, Quota, RemoteFile, RemotePath, Space, TransferOpts,
     TransferReport,
 };
 use crate::nutstore_backend::NutstoreBackend;
@@ -267,6 +267,20 @@ impl NetdiskClient {
     /// 查询配额。
     pub fn quota(&self, session: &Arc<Session>) -> Result<Quota, NetdiskError> {
         self.backend.quota(&session.context)
+    }
+
+    /// 可选择的网盘空间；只有多空间 Provider 返回非空列表。
+    pub fn spaces(&self, session: &Arc<Session>) -> Result<Vec<Space>, NetdiskError> {
+        self.backend.spaces(&session.context)
+    }
+
+    /// 切换会话使用的空间。只改会话内部状态，不发网络请求。
+    pub fn select_space(
+        &self,
+        session: &Arc<Session>,
+        space_id: String,
+    ) -> Result<(), NetdiskError> {
+        self.backend.select_space(&session.context, &space_id)
     }
 
     /// 取单个条目详情（下载前查大小、重命名后确认都靠它）。

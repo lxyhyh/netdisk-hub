@@ -43,6 +43,36 @@ pub struct Sandbox {
     pub sandbox_id: i64,
     pub magic: i64,
     pub is_default: bool,
+    /// 权限位（dao/NSSandbox.java 的 Permission.fromId：0 无 / 1 只读 /
+    /// 2 只写 / 3 读写 / 4 管理 / 5 仅预览 / 6 预览可写）。
+    ///
+    /// 之前完全没有解析它，于是把「只读的团队空间」和「可写空间」一视同仁；
+    /// 官方在 connection/i.java:659-712 会先把不可读不可写的空间整条丢掉。
+    ///
+    /// `None` 表示响应里**没有**这个键。官方 Permission.fromId 遇到未知 id 会抛
+    /// IllegalArgumentException，于是整个用户信息解析失败 —— 服务端行为属待确认，
+    /// 这里不猜，保留为空并当作「未声明过滤条件」处理，绝不静默判成「无权限」。
+    pub permission: Option<u32>,
+}
+
+impl Sandbox {
+    /// 官方 Permission.isReadable()：只读 / 读写 / 管理（NSSandbox.java:466-468）。
+    ///
+    /// 权限缺失时返回 true：没有证据说明它不可读，就不能把用户的文件藏起来。
+    pub fn is_readable(&self) -> bool {
+        match self.permission {
+            None => true,
+            Some(id) => matches!(id, 1 | 3 | 4),
+        }
+    }
+
+    /// 官方在用户信息阶段保留的三类：可读 / 只写 / 仅预览。
+    pub fn is_visible(&self) -> bool {
+        match self.permission {
+            None => true,
+            Some(id) => matches!(id, 1..=6),
+        }
+    }
 }
 
 impl Sandbox {
@@ -71,15 +101,19 @@ pub struct UserInfo {
 }
 
 impl UserInfo {
-    /// 默认 sandbox：优先 isDefault，否则第一个。
+    /// 默认 sandbox：优先 isDefault，其次第一个可读空间。
+    ///
+    /// 官方 delegate/xa.java:32-37 只认 isDefault，找不到返回 null，由界面让用户挑。
+    /// 本项目界面还做不到「让用户挑空间」，所以退一步：没有 isDefault 时取第一个
+    /// **可读**空间，仍然绝不选只写或仅预览的空间（那会立刻读写失败）。
     pub fn default_sandbox(&self) -> Result<&Sandbox, NetdiskError> {
         let chosen = self
             .sandboxes
             .iter()
-            .find(|sandbox| sandbox.is_default)
-            .or_else(|| self.sandboxes.first());
+            .find(|sandbox| sandbox.is_default && sandbox.is_readable())
+            .or_else(|| self.sandboxes.iter().find(|sandbox| sandbox.is_readable()));
         chosen.ok_or_else(|| NetdiskError::NotFound {
-            path: "账号下没有任何可读的 sandbox".to_string(),
+            path: "账号下没有可读的 sandbox".to_string(),
         })
     }
 }
@@ -188,38 +222,49 @@ pub fn parse_user_info(status: u16, body: &[u8]) -> Result<UserInfo, NetdiskErro
     })
 }
 
-/// 逐个 sandbox 解析。
+/// 逐个 sandbox 解析：按官方 connection/i.java:659-712 的做法先丢掉不可见的空间。
 fn parse_sandboxes(items: &[Json]) -> Vec<Sandbox> {
-    items.iter().map(parse_sandbox).collect()
+    items
+        .iter()
+        .map(parse_sandbox)
+        .filter(Sandbox::is_visible)
+        .collect()
 }
 
-/// 单个 sandbox。sandboxId / magic 走 i64，避免 f64 丢精度。
+/// 单个 sandbox。
+///
+/// sandboxId / magic 走 i64 且用宽松读取（官方 utils/json/h.java 的 m2801D 接受
+/// 字符串形式的数字）；isDefault 同样宽松（官方 H(String) 接受 "true"/"false"）。
+/// 严格读取会把字符串数字读成 0，从而拼出指向错误空间的 sndId / sndMagic。
 fn parse_sandbox(raw: &Json) -> Sandbox {
     Sandbox {
         name: string_field(raw, "name"),
-        sandbox_id: raw.get("sandboxId").and_then(Json::as_i64).unwrap_or(0),
-        magic: raw.get("magic").and_then(Json::as_i64).unwrap_or(0),
+        sandbox_id: raw
+            .get("sandboxId")
+            .and_then(Json::as_i64_lenient)
+            .unwrap_or(0),
+        magic: raw.get("magic").and_then(Json::as_i64_lenient).unwrap_or(0),
         is_default: raw
             .get("isDefault")
-            .and_then(Json::as_bool)
+            .and_then(Json::as_bool_lenient)
             .unwrap_or(false),
+        permission: raw
+            .get("permission")
+            .and_then(Json::as_i64_lenient)
+            .and_then(|raw| u32::try_from(raw).ok()),
     }
 }
 
 /// 取字符串字段，缺失当空串。
 fn string_field(value: &Json, name: &str) -> String {
-    value
-        .get(name)
-        .and_then(Json::as_str)
-        .unwrap_or_default()
-        .to_string()
+    value.get(name).and_then(Json::as_text).unwrap_or_default()
 }
 
 /// 取非负整数字段，缺失或负数当 0。
 fn u64_field(value: &Json, name: &str) -> u64 {
     value
         .get(name)
-        .and_then(Json::as_i64)
+        .and_then(Json::as_i64_lenient)
         .and_then(|raw| u64::try_from(raw).ok())
         .unwrap_or(0)
 }
@@ -303,7 +348,7 @@ fn parse_listing(text: &str, parent: &RemotePath) -> Result<DirListing, NetdiskE
         etag: string_field(&parsed, "etag"),
         truncated: parsed
             .get("truncated")
-            .and_then(Json::as_bool)
+            .and_then(Json::as_bool_lenient)
             .unwrap_or(false),
         entries,
         marker,
@@ -332,7 +377,7 @@ fn parse_entry(raw: &Json, parent: &RemotePath) -> Option<RemoteFile> {
         modified_ms: modified_ms(raw),
         id: raw
             .get("version")
-            .and_then(Json::as_i64)
+            .and_then(Json::as_i64_lenient)
             .map(|v| v.to_string()),
     })
 }
@@ -349,7 +394,7 @@ fn entry_path(raw: &Json, parent: &RemotePath) -> RemotePath {
 /// mtime 单位是**秒**（common/NutstoreTime.java 的 epochTime_ 用
 /// MILLISECONDS.toSeconds），统一接口用毫秒，这里乘 1000。缺失或负数返回 None。
 fn modified_ms(raw: &Json) -> Option<u64> {
-    let seconds = raw.get("mtime").and_then(Json::as_i64)?;
+    let seconds = raw.get("mtime").and_then(Json::as_i64_lenient)?;
     let seconds = u64::try_from(seconds).ok()?;
     seconds.checked_mul(1000)
 }
@@ -657,6 +702,7 @@ mod tests {
             sandbox_id: 1,
             magic: 2,
             is_default,
+            permission: Some(3),
         }
     }
 
@@ -675,6 +721,7 @@ mod tests {
             sandbox_id: 4526081316,
             magic: 255,
             is_default: true,
+            permission: Some(3),
         };
         assert_eq!(
             s.query(),
@@ -704,6 +751,99 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn sandbox_permission_decides_readability() {
+        // 官方 NSSandbox.Permission.isReadable()：只读 / 读写 / 管理。
+        assert!(!matches!(0, 1 | 3 | 4));
+        for (id, readable) in [
+            (0u32, false),
+            (1, true),
+            (2, false),
+            (3, true),
+            (4, true),
+            (5, false),
+        ] {
+            let mut item = sandbox("x", false);
+            item.permission = Some(id);
+            assert_eq!(item.is_readable(), readable, "permission={id}");
+        }
+    }
+
+    #[test]
+    fn missing_permission_is_treated_as_unknown_not_as_denied() {
+        let mut item = sandbox("x", true);
+        item.permission = None;
+        assert!(item.is_readable(), "缺字段不等于不可读");
+        assert!(item.is_visible());
+    }
+
+    #[test]
+    fn default_sandbox_skips_unreadable_ones() {
+        let mut info = UserInfo {
+            uid: "42".to_string(),
+            nick_name: String::new(),
+            sandboxes: vec![sandbox("team", true), sandbox("mine", false)],
+            used_storage: 0,
+            total_storage: 0,
+        };
+        info.sandboxes[0].permission = Some(2);
+        info.sandboxes[1].permission = Some(3);
+        // 默认标记落在只写空间上时不能选它：选了会立刻读写失败。
+        assert_eq!(info.default_sandbox().expect("有可读空间").name, "mine");
+    }
+
+    #[test]
+    fn unreadable_only_account_reports_not_found() {
+        let mut info = UserInfo {
+            uid: "42".to_string(),
+            nick_name: String::new(),
+            sandboxes: vec![sandbox("w", true)],
+            used_storage: 0,
+            total_storage: 0,
+        };
+        info.sandboxes[0].permission = Some(2);
+        assert!(matches!(
+            info.default_sandbox(),
+            Err(NetdiskError::NotFound { .. })
+        ));
+    }
+
+    #[test]
+    fn user_info_tolerates_string_encoded_numbers_and_booleans() {
+        // 官方 utils/json/h.java 的 m2801D 接受字符串数字、H(String) 接受 "true"。
+        let body = [
+            r#"{"uid":"42","nickName":"alice","usedStorageSize":"7","#,
+            r#""totalStorageSize":9,"sandboxes":["#,
+            r#"{"name":42,"sandboxId":"123","magic":"456","#,
+            r#" "isDefault":"TRUE","permission":"3"}"#,
+            r#"]}"#,
+        ]
+        .concat();
+        let info = parse_user_info(200, body.as_bytes()).expect("应能解析");
+        assert_eq!(info.used_storage, 7);
+        assert_eq!(info.sandboxes[0].sandbox_id, 123);
+        assert_eq!(info.sandboxes[0].magic, 456);
+        assert!(info.sandboxes[0].is_default);
+        assert_eq!(info.sandboxes[0].permission, Some(3));
+        // 数字形式的 name 也要读成文本，不能丢。
+        assert_eq!(info.sandboxes[0].name, "42");
+    }
+
+    #[test]
+    fn user_info_drops_spaces_with_an_unknown_permission_id() {
+        let body = [
+            r#"{"uid":"42","sandboxes":["#,
+            r#"{"name":"a","sandboxId":1,"magic":2,"permission":9},"#,
+            r#"{"name":"b","sandboxId":3,"magic":4,"permission":1}"#,
+            r#"]}"#,
+        ]
+        .concat();
+        let info = parse_user_info(200, body.as_bytes()).expect("应能解析");
+        // permission=9 超出官方 Permission.fromId 的已知范围，整条丢弃；
+        // 官方行为是抛异常导致整份用户信息解析失败，属于待确认的服务端差异。
+        assert_eq!(info.sandboxes.len(), 1);
+        assert_eq!(info.sandboxes[0].name, "b");
+    }
     #[test]
     fn percent_encode_matches_java_url_encoder() {
         assert_eq!(percent_encode("/docs/report.txt"), "%2Fdocs%2Freport.txt");

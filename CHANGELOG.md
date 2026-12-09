@@ -4,6 +4,40 @@
 
 ## [未发布]
 
+### 坚果云真机反馈修复：宽松 JSON 解析 + 空间权限过滤 + 界面重做（2026-12-09）
+
+**结论：真机首次登录跑通后暴露两个问题 —— 只看到官方下发的示例文件、界面没有视觉层次。根因一半是协议侧：`json.rs` 的严格取值把官方宽松类型的响应（字符串数字、字符串布尔）读成 0 / false，导致 sandboxId 与 magic 变 0；同时完全没有解析 `permission`，官方的空间过滤没复刻。另一半是界面只做到「功能验证级」。本批补齐三件事：JSON 宽松读取、空间权限过滤与多空间切换、Material 3 主题化界面。**
+
+#### 修复
+
+- `json.rs` 新增 `as_i64_lenient` / `as_bool_lenient` / `as_text`，对齐官方 `utils/json/h.java` 的宽松类型语义。
+- `nutstore_files.rs`：`Sandbox` 新增 `permission: Option<u32>` 与 `is_readable()` / `is_visible()`；sandboxId / magic / permission / isDefault / size / mtime / version / truncated 全部改走宽松读取；`parse_sandboxes` 过滤不可见空间；`default_sandbox()` 只选可读空间。
+
+#### 新增
+
+- `rust/core/src/model.rs`：`Space { id, name, is_default }`。
+- `rust/core/src/provider.rs`：`spaces()` / `select_space()` 默认实现（单空间 Provider 返回空列表、切换报 `Unsupported`）。
+- `rust/core/src/nutstore_backend.rs`：`space_id_of` / `space_list` / `space_name` 与实现；`DEFAULT_SPACE_NAME = 我的坚果云`（官方 `R.string.default_sync_folder_name`，aapt 字符串池 #6802）。
+- `rust/core/src/ffi.rs`：`NetdiskClient.spaces()` / `selectSpace()`。
+- `app/src/main/kotlin/.../usecase/ProviderUseCases.kt`：`SpaceView` 与 `spaces()` / `selectSpace()`；`ProviderGateway` 同步扩两个方法。
+- `app/src/main/kotlin/.../ui/theme/NetdiskTheme.kt`：Material 3 自定义 `lightColorScheme`。
+
+#### 修改
+
+- `NetdiskHubApp.kt` 重写为 `Scaffold` + `TopAppBar` + 空间下拉切换；条目行加图标容器与分隔线；空目录 / 错误 / 加载更多 / 提示条各有明确形态。
+- `AppUiState` 新增 `spaces` 与 `currentSpaceId`；`AppController` 新增 `selectSpace()`、`performSpaces()`、`performSelectSpace()`（切换成功才改状态，失败保持原空间）。
+- `MainActivity` 改用 `NetdiskTheme`。
+
+#### 测试
+
+- Rust 新增 12 条（权限判定、缺字段语义、默认空间跳过不可读、宽松类型解析、未知权限丢弃、空间列表与切换、切换失败不污染会话、单空间账号）。合计量 198 单元 + 22 回环。
+- Kotlin JVM 新增 5 条（登录后加载空间不阻塞目录、空间加载失败不阻塞目录、切换空间回根目录重读、切换当前空间无动作、切换失败保持原空间）。
+- 门禁：`scripts/verify-rust-tests.py` MIN_PASSED 208 → 220；`scripts/verify-jvm-tests.py` MIN_TESTS 98 → 103 并补 5 条必需用例名。
+
+#### 说明
+
+- 本批**未提交、未跑 CI**，所有编译与测试结论以 CI 为准。
+- `permission` 键缺失时按「未声明过滤条件」处理（`is_readable()` = true），不静默判成无权限；官方 `Permission.fromId` 遇未知 id 抛异常属服务端行为差异，仍标待确认。
 ### T-206：官方 Android 客户端环境复刻与跨网盘风控适配（2026-12-09）
 
 **结论：把客户端运行环境从「Rust 里硬编码的占位值」改为「Android 平台层读真实值 → UniFFI → Provider Adapter 按官方协议生成」，并复刻官方的人机验证交互。坚果云生产 UA 由 `NutstoreApp-Android-android-netdiskhub-0.0.0` 改为官方公式 + 真实 Build + 官方 4.26.5；Accept-Language 由无条件 `zh_CN` 改为官方 Locale 二分；machine_name 由固定字符串改为官方 `Base64(大端 16 字节 UUID)`；`needRealCaptcha` 由直接报错改为内嵌官方同一份腾讯验证码 H5 并把 ticket / randstr 交回原生登录。本批没有发出任何真实坚果云请求，服务端是否接受仍未验证。`build` / `test` / `rust` / `quality-gate` 四个 workflow 已在 CI 实跑全绿。**

@@ -1,5 +1,12 @@
 package com.netdiskhub.app.ui
 
+/** 界面上的一个空间选项。id 只在本会话内有效。 */
+data class SpaceEntry(
+    val id: String,
+    val name: String,
+    val isDefault: Boolean,
+)
+
 /** 一次性的用户提示。kind 决定界面用普通还是错误样式呈现。 */
 data class UiNotice(
     val text: String,
@@ -36,6 +43,10 @@ data class AppUiState(
     val verificationSubmitting: Boolean = false,
     /** 验证过程中的失败提示；与 loginError 分开，避免两处文案互相覆盖。 */
     val verificationError: String? = null,
+    /** 账号下可切换的空间；单空间 Provider 为空列表，界面就不显示切换入口。 */
+    val spaces: List<SpaceEntry> = emptyList(),
+    /** 当前浏览的空间 id；只有会话内序号，不是网盘真实 id。 */
+    val currentSpaceId: String? = null,
 ) {
     /** 当前目录：层级栈的最后一个元素，永远不是空串。 */
     val currentPath: String get() = currentPathOf(trail)

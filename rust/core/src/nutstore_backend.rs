@@ -16,7 +16,7 @@ use crate::error::NetdiskError;
 use crate::http::HttpTransport;
 use crate::local_file;
 use crate::model::{
-    AuthInput, ListOptions, Page, ProviderInfo, Quota, RemoteFile, RemotePath, TransferOpts,
+    AuthInput, ListOptions, Page, ProviderInfo, Quota, RemoteFile, RemotePath, Space, TransferOpts,
     TransferReport,
 };
 use crate::nutstore_auth::{NutstoreAuth, NutstoreCredentials};
@@ -170,6 +170,42 @@ impl NutstoreBackend {
         let response = self.transport.execute(&request)?;
         files::parse_listing_response(response.status, &response.body, path)
     }
+}
+
+/// 官方默认空间在 name 为空时的展示名（NSSandbox.getDisplayName 回落到
+/// R.string.default_sync_folder_name，aapt 解出的字面量是「我的坚果云」，
+/// 字符串池 #6802 与 resource d=0x00001a92 对应）。
+const DEFAULT_SPACE_NAME: &str = "我的坚果云";
+
+/// 可读空间在会话内的稳定标识（只给界面用，不是网盘的 sandboxId）。
+fn space_id_of(index: usize) -> String {
+    format!("space-{index}")
+}
+
+/// 把用户信息里的可读空间转成界面可用的列表。
+fn space_list(info: &UserInfo) -> Vec<Space> {
+    info.sandboxes
+        .iter()
+        .filter(|sandbox| sandbox.is_readable())
+        .enumerate()
+        .map(|(index, sandbox)| Space {
+            id: space_id_of(index),
+            name: space_name(sandbox),
+            is_default: sandbox.is_default,
+        })
+        .collect()
+}
+
+/// 展示名：官方 getDisplayName 在默认空间且 name 为空时回落到固定文案。
+fn space_name(sandbox: &Sandbox) -> String {
+    if !sandbox.name.is_empty() {
+        return sandbox.name.clone();
+    }
+    if sandbox.is_default {
+        return DEFAULT_SPACE_NAME.to_string();
+    }
+    // 没有名字也不是默认空间：用序号命名比显示空串更可用，且不编造官方文案。
+    "未命名空间".to_string()
 }
 
 /// 这一页是否已经攒够了：够 limit、服务端没有更多、或者没有游标可以续。
@@ -410,6 +446,34 @@ impl ProviderBackend for NutstoreBackend {
             Ok(files::quota_from_user_info(&state.info))
         })
     }
+
+    /// 可切换的空间列表：只列可读空间（只写 / 仅预览的空间进去也读不出东西）。
+    fn spaces(&self, session: &SessionContext) -> Result<Vec<Space>, NetdiskError> {
+        self.with_session(session, |state| Ok(space_list(&state.info)))
+    }
+
+    /// 切换空间：改的是本会话内部状态，不发任何请求。
+    fn select_space(&self, session: &SessionContext, space_id: &str) -> Result<(), NetdiskError> {
+        let mut guard = self.sessions.lock().map_err(|_| poisoned())?;
+        let state = guard
+            .get_mut(&session.id)
+            .ok_or_else(|| NetdiskError::InvalidSession {
+                detail: format!("会话句柄未被本 Provider 签发：{}", session.id),
+            })?;
+        let chosen = state
+            .info
+            .sandboxes
+            .iter()
+            .filter(|sandbox| sandbox.is_readable())
+            .enumerate()
+            .find(|(index, _)| space_id_of(*index) == space_id)
+            .map(|(_, sandbox)| sandbox.clone())
+            .ok_or_else(|| NetdiskError::NotFound {
+                path: format!("当前账号下没有这个空间：{space_id}"),
+            })?;
+        state.sandbox = chosen;
+        Ok(())
+    }
 }
 
 impl NutstoreBackend {
@@ -587,6 +651,57 @@ mod tests {
         (backend, transport)
     }
 
+    /// 多空间用户信息：一个可读默认空间、一个只读空间、一个只写空间（后者应被过滤）。
+    fn multi_space_body() -> String {
+        [
+            r#"{"uid":"42","nickName":"alice","usedStorageSize":0,"totalStorageSize":100,"sandboxes":["#,
+            r#"{"name":"","sandboxId":1,"magic":2,"isDefault":true,"permission":3},"#,
+            r#"{"name":"团队","sandboxId":3,"magic":4,"isDefault":false,"permission":1},"#,
+            r#"{"sandboxId":5,"magic":6,"isDefault":false,"permission":2}"#,
+            r#"]}"#,
+        ]
+        .concat()
+    }
+
+    /// 单空间账号：只有一个可读空间，界面不该出现切换入口。
+    fn single_space_body() -> String {
+        [
+            r#"{"uid":"42","nickName":"alice","usedStorageSize":0,"totalStorageSize":100,"sandboxes":["#,
+            r#"{"name":"个人","sandboxId":1,"magic":2,"isDefault":true,"permission":3}"#,
+            r#"]}"#,
+        ]
+        .concat()
+    }
+
+    /// 以指定用户信息体登录，返回已登录 backend 与请求记录。
+    fn logged_in_with(
+        body: String,
+        extra: Vec<HttpResponse>,
+    ) -> (NutstoreBackend, Arc<RecordingTransport>) {
+        let mut responses = vec![
+            HttpResponse::ok(captcha_body()),
+            HttpResponse::ok(login_body()),
+            HttpResponse::ok(body),
+        ];
+        responses.extend(extra);
+        let transport = Arc::new(RecordingTransport::new(responses));
+        let backend = NutstoreBackend::new(transport.clone(), profile());
+        backend.connect(&password()).expect("应能登录");
+        (backend, transport)
+    }
+
+    fn session() -> SessionContext {
+        SessionContext {
+            id: "nutstore-1".to_string(),
+        }
+    }
+
+    fn opts() -> ListOptions {
+        ListOptions {
+            page_size: 0,
+            cursor: None,
+        }
+    }
     fn password() -> AuthInput {
         AuthInput::Password {
             account: "alpha@example.test".to_string(),
@@ -1122,5 +1237,85 @@ mod tests {
             info: state.info.clone(),
             sandbox: state.sandbox.clone(),
         }
+    }
+
+    #[test]
+    fn spaces_list_only_readable_ones_and_name_the_default() {
+        let (backend, _) = logged_in_with(multi_space_body(), Vec::new());
+        let list = backend.spaces(&session()).expect("应能列出空间");
+        assert_eq!(list.len(), 2, "只写空间不应出现在列表里");
+        assert_eq!(list[0].id, "space-0");
+        assert!(list[0].is_default);
+        assert_eq!(list[0].name, "我的坚果云");
+        assert_eq!(list[1].id, "space-1");
+        assert!(!list[1].is_default);
+        assert_eq!(list[1].name, "团队");
+    }
+
+    #[test]
+    fn listing_spaces_sends_no_request() {
+        let (backend, transport) = logged_in_with(multi_space_body(), Vec::new());
+        let before = transport.request_count();
+        backend.spaces(&session()).expect("应能列出空间");
+        assert_eq!(transport.request_count(), before, "列空间不得发请求");
+    }
+
+    #[test]
+    fn selecting_a_space_redirects_following_requests_to_it() {
+        let (backend, transport) =
+            logged_in_with(multi_space_body(), vec![HttpResponse::ok(listing_body())]);
+        backend
+            .select_space(&session(), "space-1")
+            .expect("应能切换空间");
+        let page = backend
+            .list(&session(), &root(), &opts())
+            .expect("应能列目录");
+        assert_eq!(page.entries.len(), 2);
+        let requests = transport.recorded();
+        let last = requests.last().expect("应有列目录请求");
+        // sandboxId=3 / magic=4 的十六进制，官方用 Long.toHexString 拼 sndId / sndMagic。
+        assert!(last.url.contains("sndId=3"), "{}", last.url);
+        assert!(last.url.contains("sndMagic=4"), "{}", last.url);
+    }
+
+    #[test]
+    fn selecting_an_unknown_space_is_reported_without_touching_the_session() {
+        let (backend, transport) =
+            logged_in_with(multi_space_body(), vec![HttpResponse::ok(listing_body())]);
+        let error = backend
+            .select_space(&session(), "space-9")
+            .expect_err("不存在的空间必须报错");
+        assert!(matches!(error, NetdiskError::NotFound { .. }), "{error:?}");
+        backend
+            .list(&session(), &root(), &opts())
+            .expect("应能列目录");
+        let requests = transport.recorded();
+        let last = requests.last().expect("应有列目录请求");
+        // 切换失败不得改变会话空间：仍然是默认空间的 sandboxId=1 / magic=2。
+        assert!(last.url.contains("sndId=1"), "{}", last.url);
+        assert!(last.url.contains("sndMagic=2"), "{}", last.url);
+    }
+
+    #[test]
+    fn selecting_a_space_on_a_foreign_session_is_rejected() {
+        let (backend, _) = logged_in_with(single_space_body(), Vec::new());
+        let foreign = SessionContext {
+            id: "nutstore-99".to_string(),
+        };
+        let error = backend
+            .select_space(&foreign, "space-0")
+            .expect_err("非本 Provider 签发的会话必须报错");
+        assert!(
+            matches!(error, NetdiskError::InvalidSession { .. }),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn single_space_account_reports_exactly_one_space() {
+        let (backend, _) = logged_in_with(single_space_body(), Vec::new());
+        let list = backend.spaces(&session()).expect("应能列出空间");
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].name, "个人");
     }
 }

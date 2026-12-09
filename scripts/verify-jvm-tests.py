@@ -18,7 +18,7 @@ import os
 import sys
 import xml.etree.ElementTree as ET
 
-MIN_TESTS = 98
+MIN_TESTS = 103
 
 RESULT_DIR = "app/build/test-results/testDebugUnitTest"
 HTML_DIR = "app/build/reports/tests/testDebugUnitTest"
@@ -78,6 +78,11 @@ REQUIRED_CASES = [
     "closeReleasesTheSessionAndTheGateway",
     "blockingCallsRanOffTheCallingThread",
     "listingWithoutASessionFailsInsteadOfCallingTheGateway",
+    "spacesAreLoadedAfterLoginWithoutBlockingTheListing",
+    "spaceListingFailureDoesNotBlockTheDirectory",
+    "selectingASpaceReloadsTheRootDirectory",
+    "selectingTheCurrentSpaceDoesNothing",
+    "failedSpaceSelectionKeepsTheCurrentSpace",
     "emptyAccountAndPasswordAreBothReported",
     "whitespaceOnlyIsTreatedAsEmpty",
     "onlyTheMissingFieldIsReported",

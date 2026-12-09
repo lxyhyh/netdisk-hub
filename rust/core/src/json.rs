@@ -124,6 +124,42 @@ impl Json {
         }
     }
 
+    /// 宽松取整数值。
+    ///
+    /// 对齐官方 utils/json/h.java 的 m2801D / m2800D：服务端把 Java long 写成
+    /// 字符串（`"123"`）时也要读出来。严格版会把这种响应读成缺失并静默降级成 0，
+    /// 而 sandboxId / magic 变成 0 会让 sndId / sndMagic 指向错误的空间。
+    pub fn as_i64_lenient(&self) -> Option<i64> {
+        match self {
+            Self::String(text) => text.trim().parse::<i64>().ok(),
+            other => other.as_i64(),
+        }
+    }
+
+    /// 宽松取布尔值。
+    ///
+    /// 官方 utils/json/h.java 的 H(String) 同时接受真正的布尔与字符串
+    /// "true"/"false"（equalsIgnoreCase），其它一律当作缺失。
+    pub fn as_bool_lenient(&self) -> Option<bool> {
+        match self {
+            Self::String(text) => parse_bool_text(text),
+            other => other.as_bool(),
+        }
+    }
+
+    /// 宽松取文本。
+    ///
+    /// 官方 m2815h 直接 obj.toString()：数字、布尔都能当字符串读。
+    pub fn as_text(&self) -> Option<String> {
+        match self {
+            Self::String(text) => Some(text.clone()),
+            Self::Int(value) => Some(value.to_string()),
+            Self::Number(value) => Some(value.to_string()),
+            Self::Bool(flag) => Some(flag.to_string()),
+            Self::Null | Self::Array(_) | Self::Object(_) => None,
+        }
+    }
+
     /// 数组元素。
     pub fn as_array(&self) -> Option<&[Json]> {
         match self {
@@ -203,6 +239,17 @@ fn integral(value: f64) -> Option<i64> {
         return None;
     }
     Some(value as i64)
+}
+
+/// 把字符串形式的布尔读出来，大小写不敏感（官方 equalsIgnoreCase）。
+fn parse_bool_text(text: &str) -> Option<bool> {
+    if text.eq_ignore_ascii_case("true") {
+        return Some(true);
+    }
+    if text.eq_ignore_ascii_case("false") {
+        return Some(false);
+    }
+    None
 }
 
 /// 查表取转义序列。

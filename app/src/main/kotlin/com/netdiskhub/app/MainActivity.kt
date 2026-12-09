@@ -5,12 +5,12 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.MaterialTheme
 import androidx.lifecycle.ViewModelProvider
 import com.netdiskhub.app.ui.AndroidSaveTarget
 import com.netdiskhub.app.ui.AppViewModel
 import com.netdiskhub.app.ui.NetdiskHubApp
 import com.netdiskhub.app.ui.RemoteEntry
+import com.netdiskhub.app.ui.theme.NetdiskTheme
 
 /**
  * 唯一的 Activity。它按 T-202 的架构待在 Compose 与 ViewModel 之间：
@@ -35,7 +35,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme {
+            NetdiskTheme {
                 NetdiskHubApp(viewModel = viewModel, onRequestSave = ::onSaveRequested)
             }
         }

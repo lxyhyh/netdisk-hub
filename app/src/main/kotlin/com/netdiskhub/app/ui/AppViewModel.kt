@@ -45,6 +45,8 @@ class AppViewModel internal constructor(
 
     fun loadMore() = controller.loadMore()
 
+    fun selectSpace(spaceId: String) = controller.selectSpace(spaceId)
+
     fun download(entry: RemoteEntry, target: SaveTarget) = controller.download(entry, target)
 
     fun onVerificationSucceeded(ticket: String, token: String) =

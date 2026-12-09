@@ -390,6 +390,74 @@ class AppControllerTest {
         assertEquals(messageFor(ErrorKind.INVALID_SESSION, ""), controller.state().listError)
     }
 
+    @Test
+    fun spacesAreLoadedAfterLoginWithoutBlockingTheListing() = withController { controller, gateway ->
+        gateway.spaces = listOf(
+            com.netdiskhub.app.usecase.SpaceView("space-0", "我的坚果云", true),
+            com.netdiskhub.app.usecase.SpaceView("space-1", "团队", false),
+        )
+        gateway.pages["/|"] = UseCaseResult.Success(com.netdiskhub.app.usecase.FilePage(emptyList(), null, false))
+        login(controller)
+        val state = controller.state()
+        assertEquals(2, state.spaces.size)
+        assertEquals("space-0", state.currentSpaceId)
+    }
+
+    @Test
+    fun spaceListingFailureDoesNotBlockTheDirectory() = withController { controller, gateway ->
+        gateway.nextSpaces = UseCaseResult.Failure(
+            com.netdiskhub.app.usecase.UseCaseError(ErrorKind.UNSUPPORTED, ""),
+        )
+        login(controller)
+        val state = controller.state()
+        assertTrue(state.spaces.isEmpty())
+        assertNull(state.currentSpaceId)
+        assertTrue(state.loggedIn)
+    }
+
+    @Test
+    fun selectingASpaceReloadsTheRootDirectory() = withController { controller, gateway ->
+        gateway.spaces = listOf(
+            com.netdiskhub.app.usecase.SpaceView("space-0", "我的坚果云", true),
+            com.netdiskhub.app.usecase.SpaceView("space-1", "团队", false),
+        )
+        login(controller)
+        controller.selectSpace("space-1")
+        controller.awaitIdle()
+        val state = controller.state()
+        assertEquals("space-1", state.currentSpaceId)
+        assertEquals(listOf("/"), state.trail)
+        assertTrue(gateway.calls.contains("selectSpace:space-1"), gateway.calls.toString())
+    }
+
+    @Test
+    fun selectingTheCurrentSpaceDoesNothing() = withController { controller, gateway ->
+        gateway.spaces = listOf(
+            com.netdiskhub.app.usecase.SpaceView("space-0", "我的坚果云", true),
+        )
+        login(controller)
+        gateway.calls.clear()
+        controller.selectSpace("space-0")
+        controller.awaitIdle()
+        assertTrue(gateway.calls.none { it.startsWith("selectSpace") }, gateway.calls.toString())
+    }
+
+    @Test
+    fun failedSpaceSelectionKeepsTheCurrentSpace() = withController { controller, gateway ->
+        gateway.spaces = listOf(
+            com.netdiskhub.app.usecase.SpaceView("space-0", "我的坚果云", true),
+            com.netdiskhub.app.usecase.SpaceView("space-1", "团队", false),
+        )
+        gateway.nextSelectSpace = UseCaseResult.Failure(
+            com.netdiskhub.app.usecase.UseCaseError(ErrorKind.NOT_FOUND, ""),
+        )
+        login(controller)
+        controller.selectSpace("space-1")
+        controller.awaitIdle()
+        val state = controller.state()
+        assertEquals("space-0", state.currentSpaceId)
+        assertNotNull(state.listError)
+    }
     private fun login(controller: AppController) {
         controller.onAccountChanged("me@example.test")
         controller.onPasswordChanged("secret")

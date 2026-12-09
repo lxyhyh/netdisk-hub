@@ -20,7 +20,7 @@ import re
 import sys
 import os
 
-MIN_PASSED = 208
+MIN_PASSED = 220
 
 SUMMARY = re.compile(
     r"^test result: (?P<status>\w+)\. "

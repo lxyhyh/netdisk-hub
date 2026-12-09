@@ -248,6 +248,21 @@ pub struct ClientFingerprint {
     pub accept_language: String,
 }
 
+/**
+ * 一个可在界面上选择的网盘空间（坚果云叫 sandbox：个人 / 团队 / 共享）。
+ *
+ * id 是 Adapter 内部序号，只在同一个会话内有效，**不是**网盘真实的
+ * sandboxId —— 真 id 属于协议细节，留在 Rust 侧。
+ */
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Space {
+    /// 会话内稳定的空间标识。
+    pub id: String,
+    /// 展示名；官方在 name 为空时回落到账号名或默认空间名。
+    pub name: String,
+    /// 是否是服务端标记的默认空间。
+    pub is_default: bool,
+}
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct HumanChallenge {
     /// 验证码票据。

@@ -98,6 +98,23 @@ pub trait ProviderBackend: Send + Sync {
 
     /// 查询配额。
     fn quota(&self, session: &SessionContext) -> Result<Quota, NetdiskError>;
+
+    /// 可选择的网盘空间（坚果云的 sandbox：个人 / 团队 / 共享）。
+    ///
+    /// 默认返回空列表：没有「多空间」概念的 Provider 不需要实现它，
+    /// 界面拿到空列表就不会显示切换入口，而不是显示一个点了没用的按钮。
+    fn spaces(&self, _session: &SessionContext) -> Result<Vec<crate::model::Space>, NetdiskError> {
+        Ok(Vec::new())
+    }
+
+    /// 切换当前会话使用的空间。
+    ///
+    /// 默认明确拒绝：不支持多空间的 Provider 收到这个调用意味着上层有 bug。
+    fn select_space(&self, _session: &SessionContext, _space_id: &str) -> Result<(), NetdiskError> {
+        Err(NetdiskError::Unsupported {
+            detail: "该 Provider 不支持切换空间".to_string(),
+        })
+    }
 }
 
 /// 契约测试的输入。

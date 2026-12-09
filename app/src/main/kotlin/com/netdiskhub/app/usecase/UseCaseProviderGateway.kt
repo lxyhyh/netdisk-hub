@@ -29,6 +29,11 @@ class UseCaseProviderGateway(
 
     override fun closeSession(handle: SessionHandle): UseCaseResult<Unit> = useCases.closeSession(handle)
 
+    override fun spaces(handle: SessionHandle): UseCaseResult<List<SpaceView>> = useCases.spaces(handle)
+
+    override fun selectSpace(handle: SessionHandle, spaceId: String): UseCaseResult<Unit> =
+        useCases.selectSpace(handle, spaceId)
+
     override fun listFiles(
         handle: SessionHandle,
         path: String,

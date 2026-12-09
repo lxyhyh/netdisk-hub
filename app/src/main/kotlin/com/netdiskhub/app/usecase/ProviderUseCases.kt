@@ -10,6 +10,7 @@ import com.netdiskhub.core.Quota
 import com.netdiskhub.core.RemoteFile
 import com.netdiskhub.core.RemotePath
 import com.netdiskhub.core.Session
+import com.netdiskhub.core.Space
 import com.netdiskhub.core.TransferOpts
 import com.netdiskhub.core.TransferReport
 import com.netdiskhub.core.providerIds
@@ -21,6 +22,13 @@ data class ProviderSummary(
     val displayName: String,
     val authMethods: List<String>,
     val supportsCursor: Boolean,
+)
+
+/** 一个可切换的网盘空间。id 只在本会话内有效，不是网盘真实 id。 */
+data class SpaceView(
+    val id: String,
+    val name: String,
+    val isDefault: Boolean,
 )
 
 /** 一页文件。分页游标为 null 表示没有下一页。 */
@@ -136,6 +144,19 @@ class ProviderUseCases(
         )
         FilePage(entries = page.entries, nextCursor = page.nextCursor, hasMore = page.hasMore)
     }
+
+    /** 可切换的空间；单空间 Provider 返回空列表。 */
+    fun spaces(handle: SessionHandle): UseCaseResult<List<SpaceView>> = guarded("spaces") {
+        val entry = entryFor(handle)
+        entry.client.spaces(entry.session).map { SpaceView(it.id, it.name, it.isDefault) }
+    }
+
+    /** 切换会话使用的空间。只改 Rust 侧会话状态，不发网络请求。 */
+    fun selectSpace(handle: SessionHandle, spaceId: String): UseCaseResult<Unit> =
+        guarded("selectSpace") {
+            val entry = entryFor(handle)
+            entry.client.selectSpace(entry.session, spaceId)
+        }
 
     /** 查询单个文件的详情。 */
     fun statFile(handle: SessionHandle, path: String): UseCaseResult<RemoteFile> =

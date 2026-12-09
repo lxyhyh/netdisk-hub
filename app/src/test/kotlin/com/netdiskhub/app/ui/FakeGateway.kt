@@ -5,6 +5,7 @@ import com.netdiskhub.app.usecase.FilePage
 import com.netdiskhub.app.usecase.ProviderGateway
 import com.netdiskhub.app.usecase.ProviderSummary
 import com.netdiskhub.app.usecase.SessionHandle
+import com.netdiskhub.app.usecase.SpaceView
 import com.netdiskhub.app.usecase.UseCaseError
 import com.netdiskhub.app.usecase.UseCaseResult
 import com.netdiskhub.core.AuthInput
@@ -62,6 +63,25 @@ internal open class FakeGateway : ProviderGateway {
     override open fun closeSession(handle: SessionHandle): UseCaseResult<Unit> {
         calls += "closeSession"
         return UseCaseResult.Success(Unit)
+    }
+
+    /** 可切换空间；默认空列表，让用例保持单空间行为。 */
+    var spaces: List<SpaceView> = emptyList()
+
+    /** 每次 spaces 的返回值；默认成功且用 [spaces]。 */
+    var nextSpaces: UseCaseResult<List<SpaceView>>? = null
+
+    /** 每次 selectSpace 的返回值；默认成功。 */
+    var nextSelectSpace: UseCaseResult<Unit> = UseCaseResult.Success(Unit)
+
+    override open fun spaces(handle: SessionHandle): UseCaseResult<List<SpaceView>> {
+        calls += "spaces"
+        return nextSpaces ?: UseCaseResult.Success(spaces)
+    }
+
+    override open fun selectSpace(handle: SessionHandle, spaceId: String): UseCaseResult<Unit> {
+        calls += "selectSpace:" + spaceId
+        return nextSelectSpace
     }
 
     override open fun listFiles(
