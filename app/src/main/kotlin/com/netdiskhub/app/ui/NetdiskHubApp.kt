@@ -2,6 +2,7 @@ package com.netdiskhub.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
@@ -25,6 +27,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -41,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -49,13 +53,14 @@ import androidx.compose.ui.unit.dp
 import com.netdiskhub.app.ui.verification.VerificationPanel
 
 /**
- * 应用根界面：未登录显示登录页，已登录显示目录页。
+ * 应用根界面：未登录显示登录页，已登录显示文件浏览页。
  *
  * 这个文件里没有任何网络调用，也没有 Provider 协议细节 —— 所有事件都交给
  * [AppViewModel]，所有阻塞工作都在 controller 的后台 worker 上。
  *
- * 界面只做三件事：把 [AppUiState] 画出来、把点击转成方法调用、
- * 在加载/空/失败三种状态下给出明确反馈。
+ * 目录页按「导航栏 + 路径面包屑 + 搜索/排序 + 计数 + 列表」五段组织：
+ * 面包屑与计数让用户随时知道自己在哪、有多少项；搜索只在已加载条目里过滤，
+ * 不发请求；排序由 [sortBy] 翻转，目录块恒在文件块之前。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -80,8 +85,6 @@ fun NetdiskHubApp(
             Column(modifier = Modifier.fillMaxSize()) {
                 NoticeBanner(state.notice, viewModel::clearNotice)
                 when {
-                    // 人机验证占满整页：WebView 高度固定，叠在登录表单下面会撑出屏幕。
-                    // 验证结束后要么已登录进目录页，要么回到登录页。
                     state.verificationVisible -> VerificationPanel(
                         submitting = state.verificationSubmitting,
                         error = state.verificationError,
@@ -121,7 +124,7 @@ private fun SpaceSwitcher(state: AppUiState, viewModel: AppViewModel) {
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = " ▾",
+                text = " \u25BE",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary,
             )
@@ -167,28 +170,19 @@ private fun currentSpaceName(state: AppUiState): String? {
 private fun DirectoryTopBar(state: AppUiState, viewModel: AppViewModel) {
     TopAppBar(
         title = {
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = state.providerName.ifEmpty { "网盘" },
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    SpaceSwitcher(state, viewModel)
-                }
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = state.currentPath,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = state.providerName.ifEmpty { "网盘" },
+                    style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                SpaceSwitcher(state, viewModel)
             }
         },
         navigationIcon = {
             if (state.canGoUp) {
-                TextButton(onClick = viewModel::up) { Text("上一级") }
+                TextButton(onClick = viewModel::up) { Text("\u2191 上一级") }
             }
         },
         actions = {
@@ -243,7 +237,7 @@ private fun LoginScreen(state: AppUiState, viewModel: AppViewModel) {
             enabled = !state.loginInProgress,
             modifier = Modifier.fillMaxWidth().height(48.dp),
         ) {
-            Text(if (state.loginInProgress) "登录中…" else "登录")
+            Text(if (state.loginInProgress) "登录中\u2026" else "登录")
         }
         if (state.loginInProgress) {
             LoadingRow("正在连接，请稍候")
@@ -259,9 +253,109 @@ private fun DirectoryScreen(
     onRequestSave: (RemoteEntry) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
-        DirectoryBody(state, viewModel, onRequestSave)
+        BreadcrumbBar(state, viewModel)
+        SearchAndSortBar(state, viewModel)
+        // 列表吃掉剩余高度，底部「加载更多」才不会被 fillMaxSize 的列表顶出屏幕。
+        Box(modifier = Modifier.weight(1f)) {
+            DirectoryBody(state, viewModel, onRequestSave)
+        }
         PagingFooter(state, viewModel)
     }
+}
+
+/**
+ * 面包屑：从根到当前目录的每一段都是可点按钮，最后一段是当前位置（不可点）。
+ *
+ * 这里只回退到已访问过的层级，不额外请求父目录信息。
+ */
+@Composable
+private fun BreadcrumbBar(state: AppUiState, viewModel: AppViewModel) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        state.trail.forEachIndexed { index, path ->
+            val isLast = index == state.trail.lastIndex
+            Text(
+                text = breadcrumbLabel(path, isRoot = index == 0),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (isLast) FontWeight.Medium else FontWeight.Normal,
+                color = if (isLast) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.primary
+                },
+                maxLines = 1,
+                modifier = Modifier
+                    .clickable(enabled = !isLast) { viewModel.jumpTo(index) }
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+            )
+            if (!isLast) {
+                Text(
+                    text = "/",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SearchAndSortBar(state: AppUiState, viewModel: AppViewModel) {
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+        OutlinedTextField(
+            value = state.query,
+            onValueChange = viewModel::onQueryChanged,
+            placeholder = { Text("在当前目录里搜索文件名") },
+            singleLine = true,
+            trailingIcon = {
+                if (state.searching) {
+                    TextButton(onClick = viewModel::clearQuery) { Text("清除") }
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = countLabel(state.entries.size, state.visibleEntries.size, state.searching),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            SortOption.values().forEach { option ->
+                SortChip(option, state, viewModel)
+            }
+        }
+        HorizontalDivider(modifier = Modifier.padding(top = 4.dp))
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SortChip(option: SortOption, state: AppUiState, viewModel: AppViewModel) {
+    val selected = state.sortOption == option
+    FilterChip(
+        selected = selected,
+        onClick = { viewModel.sortBy(option) },
+        label = {
+            Text(
+                text = if (selected) {
+                    sortLabel(option) + if (state.sortAscending) " \u2191" else " \u2193"
+                } else {
+                    sortLabel(option)
+                },
+            )
+        },
+    )
 }
 
 @Composable
@@ -271,24 +365,72 @@ private fun DirectoryBody(
     onRequestSave: (RemoteEntry) -> Unit,
 ) {
     when {
-        state.listLoading && state.entries.isEmpty() -> LoadingRow("正在读取目录", padded = true)
-        state.entries.isNotEmpty() -> EntryList(state, viewModel, onRequestSave)
+        state.listLoading && state.entries.isEmpty() -> SkeletonList()
+        state.visibleEntries.isNotEmpty() -> EntryList(state, viewModel, onRequestSave)
         state.listError != null -> ErrorPanel(state.listError, viewModel::refresh)
-        else -> EmptyPanel()
+        else -> EmptyPanel(state.query)
+    }
+}
+
+/** 首次加载时的占位行，形状与真实条目一致，避免从空白直接跳到满屏。 */
+@Composable
+private fun SkeletonList() {
+    Column(modifier = Modifier.fillMaxSize().padding(top = 8.dp)) {
+        repeat(6) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .background(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(10.dp),
+                        ),
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.5f)
+                            .height(14.dp)
+                            .background(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(4.dp),
+                            ),
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.3f)
+                            .height(10.dp)
+                            .background(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(4.dp),
+                            ),
+                    )
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun EmptyPanel() {
+private fun EmptyPanel(query: String) {
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Text(text = "这个目录是空的", style = MaterialTheme.typography.titleMedium)
+        Text(text = emptyMessage(query), style = MaterialTheme.typography.titleMedium)
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "这里既没有文件也没有子文件夹。",
+            text = if (query.isBlank()) {
+                "可以点右上角刷新重试，或换一个空间看看。"
+            } else {
+                "搜索只过滤当前目录，不会去其它目录找。"
+            },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -336,13 +478,16 @@ private fun EntryList(
     onRequestSave: (RemoteEntry) -> Unit,
 ) {
     LazyColumn(modifier = Modifier.fillMaxSize()) {
-        items(state.entries) { entry ->
+        items(state.visibleEntries) { entry ->
             EntryRow(
                 entry = entry,
                 busy = state.downloadingPath == entry.path,
                 onOpen = { openEntry(entry, viewModel, onRequestSave) },
             )
-            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.padding(start = 68.dp),
+            )
         }
     }
 }
@@ -362,51 +507,65 @@ private fun openEntry(
 
 @Composable
 private fun EntryRow(entry: RemoteEntry, busy: Boolean, onOpen: () -> Unit) {
+    val kind = kindOf(entry.name, entry.isDirectory)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(enabled = !busy) { onOpen() }
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
                 .size(40.dp)
-                .background(
-                    color = if (entry.isDirectory) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                ),
+                .background(color = badgeColor(kind), shape = RoundedCornerShape(10.dp)),
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = if (entry.isDirectory) "📁" else "📄",
-                style = MaterialTheme.typography.titleMedium,
+                text = badgeLabel(kind),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
             )
         }
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = entryLabel(entry),
+                text = entry.name,
                 style = MaterialTheme.typography.bodyLarge,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val trailing = trailingText(entry, busy)
-            if (trailing.isNotEmpty()) {
+            val subtitle = subtitleOf(entry, busy)
+            if (subtitle.isNotEmpty()) {
                 Text(
-                    text = trailing,
+                    text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
         if (busy) {
             CircularProgressIndicator(modifier = Modifier.size(18.dp))
+        } else if (entry.isDirectory) {
+            Text(
+                text = "\u203A",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
+    }
+}
+
+/** 徽标底色。目录用主色容器，其它类型统一用次容器，保持列表视觉一致。 */
+@Composable
+private fun badgeColor(kind: FileKind): Color {
+    return if (kind == FileKind.FOLDER) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.secondaryContainer
     }
 }
 

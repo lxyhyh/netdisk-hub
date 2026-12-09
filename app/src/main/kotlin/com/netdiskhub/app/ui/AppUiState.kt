@@ -47,7 +47,19 @@ data class AppUiState(
     val spaces: List<SpaceEntry> = emptyList(),
     /** 当前浏览的空间 id；只有会话内序号，不是网盘真实 id。 */
     val currentSpaceId: String? = null,
+    /** 搜索框里的文本；只过滤当前已加载的条目，不触发网络请求。 */
+    val query: String = "",
+    /** 排序维度；目录块永远排在文件块之前。 */
+    val sortOption: SortOption = SortOption.NAME,
+    /** 是否升序。 */
+    val sortAscending: Boolean = true,
 ) {
+    /** 过滤 + 排序后真正展示的条目。原始 entries 保持不变，清空搜索后立刻恢复。 */
+    val visibleEntries: List<RemoteEntry>
+        get() = sortEntries(filterEntries(entries, query), sortOption, sortAscending)
+
+    /** 是否处于搜索状态；空态文案要据此区分。 */
+    val searching: Boolean get() = query.isNotBlank()
     /** 当前目录：层级栈的最后一个元素，永远不是空串。 */
     val currentPath: String get() = currentPathOf(trail)
 

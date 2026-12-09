@@ -107,6 +107,23 @@ class AppController(
         update { it.copy(verificationSubmitting = false, verificationError = message) }
     }
 
+    /** 搜索框输入：只影响本地过滤，不发请求、不改变当前目录。 */
+    fun onQueryChanged(value: String) = update { it.copy(query = value) }
+
+    /** 清空搜索词，恢复完整列表。 */
+    fun clearQuery() = update { it.copy(query = "") }
+
+    /** 点同一维度翻转升降序；点不同维度切过去并回到升序。 */
+    fun sortBy(option: SortOption) {
+        update {
+            if (it.sortOption == option) {
+                it.copy(sortAscending = !it.sortAscending)
+            } else {
+                it.copy(sortOption = option, sortAscending = true)
+            }
+        }
+    }
+
     /** 刷新当前目录：清空列表后按第一页重新取。 */
     fun refresh() {
         reload()
@@ -124,6 +141,17 @@ class AppController(
     /** 返回上一级。 */
     fun up() {
         update { it.copy(trail = ascending(it.trail)) }
+        reload()
+    }
+
+    /** 面包屑跳转到第 index 段；已在目标层时什么都不做，避免无谓刷新。 */
+    fun jumpTo(index: Int) {
+        val current = state()
+        val next = trailTo(current.trail, index)
+        if (next == current.trail) {
+            return
+        }
+        update { it.copy(trail = next) }
         reload()
     }
 
@@ -418,8 +446,13 @@ class AppController(
         }
     }
 
-    private fun toEntry(file: RemoteFile) =
-        RemoteEntry(file.name, file.path.value, file.isDir, file.size.toLong())
+    private fun toEntry(file: RemoteFile) = RemoteEntry(
+        name = file.name,
+        path = file.path.value,
+        isDirectory = file.isDir,
+        sizeBytes = file.size.toLong(),
+        modifiedMs = file.modifiedMs?.toLong(),
+    )
 
     private fun newTempFile(): File = File.createTempFile("netdiskhub-download-", ".part", tempDir)
 

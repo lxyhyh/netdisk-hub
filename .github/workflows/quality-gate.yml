@@ -170,7 +170,7 @@ jobs:
           #     JVM 上没有调用者（要图形环境或 Robolectric），覆盖率必然 0，
           #     而 Compose 编译器展开本身就会抬高圈复杂度，与可维护性无关。
           #     它的取值/分支/格式化逻辑已经全部搬到 LoginValidation、DirectoryTrail、
-          #     ByteSize、EntryDisplay、AppUiState、AppController 等可测文件里，
+          #     ByteSize、FilePresentation、AppUiState、AppController 等可测文件里，
           #     那些文件仍然在门禁内并被单测覆盖。
           #   - VerificationPanelKt：同样是 @Composable，人机验证面板的 UI 树。
           #     解析、语言映射、状态机分别落在 CaptchaResult、CaptchaLanguage、

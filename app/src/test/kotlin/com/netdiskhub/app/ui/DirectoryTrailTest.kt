@@ -35,4 +35,31 @@ class DirectoryTrailTest {
         assertFalse(state.canGoUp)
         assertTrue(state.copy(trail = listOf("/", "/documents")).canGoUp)
     }
+
+    @Test
+    fun jumpingTruncatesTheTrail() {
+        val trail = listOf("/", "/documents", "/documents/archive")
+        assertEquals(listOf("/"), trailTo(trail, 0))
+        assertEquals(listOf("/", "/documents"), trailTo(trail, 1))
+    }
+
+    @Test
+    fun jumpingOutOfRangeKeepsTheTrail() {
+        val trail = listOf("/", "/documents")
+        assertEquals(trail, trailTo(trail, -1))
+        assertEquals(trail, trailTo(trail, 2))
+    }
+
+    @Test
+    fun visibleEntriesSortAndFilterTogether() {
+        val state = AppUiState(
+            entries = listOf(
+                RemoteEntry("b.txt", "/b.txt", false, 1L),
+                RemoteEntry("a.txt", "/a.txt", false, 2L),
+            ),
+            query = "txt",
+        )
+        assertEquals(listOf("a.txt", "b.txt"), state.visibleEntries.map { it.name })
+        assertTrue(state.searching)
+    }
 }

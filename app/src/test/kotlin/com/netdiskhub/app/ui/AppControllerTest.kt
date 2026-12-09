@@ -458,6 +458,87 @@ class AppControllerTest {
         assertEquals("space-0", state.currentSpaceId)
         assertNotNull(state.listError)
     }
+
+    @Test
+    fun searchingFiltersLocallyWithoutAnyRequest() = withController { controller, gateway ->
+        gateway.pages["/|"] = UseCaseResult.Success(
+            com.netdiskhub.app.usecase.FilePage(
+                listOf(
+                    remoteFile("report.pdf", "/report.pdf"),
+                    remoteFile("notes.txt", "/notes.txt"),
+                ),
+                null,
+                false,
+            ),
+        )
+        login(controller)
+        val before = gateway.calls.size
+        controller.onQueryChanged("rep")
+        controller.awaitIdle()
+        val state = controller.state()
+        assertEquals(2, state.entries.size)
+        assertEquals(1, state.visibleEntries.size)
+        assertEquals("report.pdf", state.visibleEntries.first().name)
+        assertTrue(state.searching)
+        assertEquals(before, gateway.calls.size, gateway.calls.toString())
+    }
+
+    @Test
+    fun clearingTheQueryRestoresEveryEntry() = withController { controller, gateway ->
+        gateway.pages["/|"] = UseCaseResult.Success(
+            com.netdiskhub.app.usecase.FilePage(listOf(remoteFile("a.pdf", "/a.pdf")), null, false),
+        )
+        login(controller)
+        controller.onQueryChanged("zzz")
+        assertTrue(controller.state().visibleEntries.isEmpty())
+        controller.clearQuery()
+        val state = controller.state()
+        assertEquals("", state.query)
+        assertEquals(1, state.visibleEntries.size)
+        assertFalse(state.searching)
+    }
+
+    @Test
+    fun sortingByTheSameOptionFlipsTheDirection() = withController { controller, _ ->
+        controller.sortBy(SortOption.NAME)
+        assertFalse(controller.state().sortAscending)
+        controller.sortBy(SortOption.NAME)
+        assertTrue(controller.state().sortAscending)
+    }
+
+    @Test
+    fun sortingByAnotherOptionStartsAscending() = withController { controller, _ ->
+        controller.sortBy(SortOption.NAME)
+        controller.sortBy(SortOption.SIZE)
+        val state = controller.state()
+        assertEquals(SortOption.SIZE, state.sortOption)
+        assertTrue(state.sortAscending)
+    }
+
+    @Test
+    fun breadcrumbJumpReturnsToAnEarlierLevel() = withController { controller, gateway ->
+        gateway.pages["/|"] = UseCaseResult.Success(
+            com.netdiskhub.app.usecase.FilePage(listOf(remoteFile("documents", "/documents", isDirectory = true)), null, false),
+        )
+        login(controller)
+        controller.enter(entry("documents", "/documents", isDirectory = true))
+        controller.awaitIdle()
+        assertEquals(listOf("/", "/documents"), controller.state().trail)
+        controller.jumpTo(0)
+        controller.awaitIdle()
+        assertEquals(listOf("/"), controller.state().trail)
+        assertEquals("/", controller.state().currentPath)
+    }
+
+    @Test
+    fun breadcrumbJumpToTheCurrentLevelDoesNotReload() = withController { controller, _ ->
+        login(controller)
+        val before = controller.state().trail
+        controller.jumpTo(before.lastIndex)
+        controller.awaitIdle()
+        assertEquals(before, controller.state().trail)
+    }
+
     private fun login(controller: AppController) {
         controller.onAccountChanged("me@example.test")
         controller.onPasswordChanged("secret")

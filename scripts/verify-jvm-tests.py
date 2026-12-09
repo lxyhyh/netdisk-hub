@@ -18,7 +18,7 @@ import os
 import sys
 import xml.etree.ElementTree as ET
 
-MIN_TESTS = 103
+MIN_TESTS = 130
 
 RESULT_DIR = "app/build/test-results/testDebugUnitTest"
 HTML_DIR = "app/build/reports/tests/testDebugUnitTest"
@@ -98,11 +98,42 @@ REQUIRED_CASES = [
     "descendingAppendsTheProviderPathVerbatim",
     "ascendingNeverGoesAboveRoot",
     "canGoUpOnlyBelowRoot",
-    "directoryGetsAFolderPrefix",
-    "fileKeepsItsPlainName",
-    "downloadingTakesPriorityOverSize",
-    "fileShowsFormattedSize",
-    "directoryHasNoTrailingText",
+    "extensionIsLowercasedAndStripped",
+    "hiddenFileHasNoExtension",
+    "trailingDotIsNotAnExtension",
+    "nameWithoutDotHasNoExtension",
+    "directoryIgnoresTheExtension",
+    "knownExtensionMapsToItsKind",
+    "unknownExtensionFallsBackToOther",
+    "everyKindHasALabelExceptFolder",
+    "blankQueryKeepsEveryEntry",
+    "queryMatchesNameIgnoringCase",
+    "queryWithoutMatchReturnsEmpty",
+    "foldersAlwaysComeFirst",
+    "descendingReversesWithinEachBlock",
+    "sizeOrderingUsesBytes",
+    "missingModifiedTimeSortsFirst",
+    "missingModifiedTimeFormatsToEmpty",
+    "presentModifiedTimeFormatsToMinutes",
+    "busyEntryShowsDownloading",
+    "directorySubtitleIsJustTheTime",
+    "fileSubtitleJoinsSizeAndTime",
+    "rootBreadcrumbIsAllFiles",
+    "breadcrumbUsesTheLastSegment",
+    "breadcrumbWithoutSlashKeepsTheWholePath",
+    "emptyBreadcrumbFallsBackToThePath",
+    "emptyMessageDependsOnTheQuery",
+    "countLabelShowsMatchesWhileSearching",
+    "everySortOptionHasALabel",
+    "jumpingTruncatesTheTrail",
+    "jumpingOutOfRangeKeepsTheTrail",
+    "visibleEntriesSortAndFilterTogether",
+    "searchingFiltersLocallyWithoutAnyRequest",
+    "clearingTheQueryRestoresEveryEntry",
+    "sortingByTheSameOptionFlipsTheDirection",
+    "sortingByAnotherOptionStartsAscending",
+    "breadcrumbJumpReturnsToAnEarlierLevel",
+    "breadcrumbJumpToTheCurrentLevelDoesNotReload",
 ]
 
 

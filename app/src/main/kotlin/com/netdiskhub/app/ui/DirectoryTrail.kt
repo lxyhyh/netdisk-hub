@@ -15,3 +15,15 @@ fun ascending(trail: List<String>): List<String> =
 
 /** 新建一个只含根目录的层级栈。 */
 fun rootTrail(): List<String> = listOf(ROOT_PATH)
+
+/**
+ * 跳到面包屑的第 index 段（index=0 是根）。
+ *
+ * 只截断本地已访问过的层级，不做任何请求；越界时原样返回，避免界面状态被异常输入改坏。
+ */
+fun trailTo(trail: List<String>, index: Int): List<String> {
+    if (index < 0 || index >= trail.size) {
+        return trail
+    }
+    return trail.subList(0, index + 1).toList()
+}

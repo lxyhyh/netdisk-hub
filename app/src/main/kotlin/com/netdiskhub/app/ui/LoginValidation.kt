@@ -35,6 +35,8 @@ data class RemoteEntry(
     val path: String,
     val isDirectory: Boolean,
     val sizeBytes: Long,
+    /** 服务端给出的修改时间（Unix 毫秒）；取不到时为 null，界面不编造。 */
+    val modifiedMs: Long? = null,
 )
 
 /** 错误分类到用户可读文案。用查表而不是十分支 when，避免圈复杂度超门禁。 */

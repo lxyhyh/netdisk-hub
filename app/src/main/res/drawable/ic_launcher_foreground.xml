@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 应用图标前景：一个简洁的「云 + 折角文件」组合，纯矢量，不引入图片资源。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M34,42h26l12,12v22a4,4 0,0 1,-4 4h-34a4,4 0,0 1,-4 -4v-30a4,4 0,0 1,4 -4z" />
+    <path
+        android:fillColor="#C9DBFF"
+        android:pathData="M60,42l12,12h-8a4,4 0,0 1,-4 -4z" />
+    <path
+        android:fillColor="#2F6BFF"
+        android:pathData="M40,60h24v4h-24zM40,68h18v4h-18z" />
+</vector>

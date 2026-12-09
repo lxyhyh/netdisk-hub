@@ -37,11 +37,19 @@ class AppViewModel internal constructor(
 
     fun login() = controller.login()
 
+    fun onQueryChanged(value: String) = controller.onQueryChanged(value)
+
+    fun clearQuery() = controller.clearQuery()
+
+    fun sortBy(option: SortOption) = controller.sortBy(option)
+
     fun refresh() = controller.refresh()
 
     fun enter(entry: RemoteEntry) = controller.enter(entry)
 
     fun up() = controller.up()
+
+    fun jumpTo(index: Int) = controller.jumpTo(index)
 
     fun loadMore() = controller.loadMore()
 
