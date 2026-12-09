@@ -1,6 +1,6 @@
 # 任务卡（TASKS）
 
-- 最后更新：2026-12-09（**T-206 代码落地**：公共运行环境与 Provider 专有画像分两层，`ClientEnv` 经 UniFFI 从 Android 传进 Rust；坚果云 UA / Accept-Language / machine_name / Authorization 全部改为按真实环境与官方协议生成，`android` / `netdiskhub` / `0.0.0` 三个占位值与固定机器标识已从生产路径删除；官方同款腾讯验证码 H5 已内嵌，ticket / randstr 交回原生登录。**CI 已全绿（build / test / rust / quality-gate），真实服务端仍未验证**）<br>此前：2026-11-30（**T-201b 完成**：生产 HTTP 传输层（ureq 3.5.2，ADR-006 已批准）已接入 `send_file` / `download_to`，仅 HTTPS、证书校验恒定开启、不跟随重定向、不使用环境代理、六段超时全配置、元数据体 8 MiB / 错误体 8 KiB 上限；回环 HTTPS 测试覆盖任务书第十项十点；Rust 172 条测试与 25 条仪器测试在 CI 全绿，CRAP 333 个函数 0 超标。**仍未发出任何真实坚果云请求**。<br>此前：2026-11-29（**T-201b 阶段三 / 四完成**：HTTP 传输层已改为流式接口（`send_file` / `download_to`），上传不再整文件进内存；坚果云已注册进 `provider_ids()` 与 `NetdiskClient::new`，构造与枚举不触网；生产 ureq 传输层仍待 ADR-006 批准，当前以 `UnavailableTransport` 占位并在登录时明确返回 `Network`。<br>此前：2026-11-29（**MVP 正式锁定**：T-005R 的 Go 判定获用户批准，MVP 锁定坚果云（第一家）+ 百度网盘（第二家），`docs/SCOPE.md` §4.1 已落定；百度登录路径按 A/B/C 分档校正——A 尚不具备完整独立实现条件、B 仍需攻关、C 为优先实现路径；新增 **T-201b 坚果云生产 HTTP 传输层**任务卡，ADR-006 提案待批准，未新增任何 HTTP 客户端依赖。<br>此前：2026-11-28（**T-003 / T-103 完成**：仪器测试在 CI 真实跑通 —— `build` run 46150707856 于 API 36 模拟器上 22 条用例全绿（T-003 十项 + T-103 十二项），APK 产物已下载核验；期间记录 android-37 镜像 RegionSampling 崩溃与三条测试自身缺陷的修复。<br>此前：2026-11-28（**T-101 / T-102 完成**：统一 Provider 接口（模型 / 认证输入 / 不透明会话 / 十类统一错误 / 九项操作 / UniFFI 句柄导出）与两个行为不同的 MockProvider 已落地，Rust 单元测试 12 个全绿（含同一套契约测试对两个实现各跑一遍），CI 新增 Rust 测试步骤且 Android 构建与双 ABI 检查未受影响。<br>此前：2026-11-28（**T-006 最终一致性校正完成**：`t_cuid`/`t_appname` 字段来源更正（索引 38/39 曾写反）、`i()` 已确认进入最终请求、`sf_zid` 七分支与 62 位常量已闭环、验证码 WebView 与坚果云 R27 统一口径并新增「A 密码路径同样存在 50052 挑战分支」；三路径档位不变（A 可行 / B 需攻关 / C 可行）；T-005 历史 No-Go 未改写、MVP 未锁定、未启动阶段 2。<br>此前：2026-11-28（**T-006 补充收口完成**：`libbaiduprotect_sec.so` 已闭环、短信发码已取证但 **B 路径降级为「需攻关」**、扫码 `hostDeviceId` 已闭环为「官方不生成」、`cuid` 官方算法已定位；百度整体仍判「原生登录可行」但成立路径收窄为 A/C；T-005 历史 No-Go 未改写、MVP 未锁定。<br>此前：2026-11-28（T-006 完成：百度改判「原生登录可行（静态可行，动态未验证）」，硬准入数量 1 → 2；T-005 的历史 No-Go 结论未改写、MVP 未锁定；此前 T-002c / T-002d / T-005 完成、T-002e 第 3 轮已归档）
+- 最后更新：2026-12-09（**固定签名 + 文件浏览界面重做**：APK 每次换证书导致覆盖安装被拒、只能卸载重装，已改用仓库 Secrets 里的固定密钥；目录页重做为面包屑 / 搜索 / 排序 / 类型徽标 / 空态与骨架屏，展示逻辑抽成纯函数。`build` / `test` / `quality-gate` 已在 CI 实跑全绿，真机未目视核对）<br>此前：2026-12-09（**T-206 代码落地**：公共运行环境与 Provider 专有画像分两层，`ClientEnv` 经 UniFFI 从 Android 传进 Rust；坚果云 UA / Accept-Language / machine_name / Authorization 全部改为按真实环境与官方协议生成，`android` / `netdiskhub` / `0.0.0` 三个占位值与固定机器标识已从生产路径删除；官方同款腾讯验证码 H5 已内嵌，ticket / randstr 交回原生登录。**CI 已全绿（build / test / rust / quality-gate），真实服务端仍未验证**）<br>此前：2026-11-30（**T-201b 完成**：生产 HTTP 传输层（ureq 3.5.2，ADR-006 已批准）已接入 `send_file` / `download_to`，仅 HTTPS、证书校验恒定开启、不跟随重定向、不使用环境代理、六段超时全配置、元数据体 8 MiB / 错误体 8 KiB 上限；回环 HTTPS 测试覆盖任务书第十项十点；Rust 172 条测试与 25 条仪器测试在 CI 全绿，CRAP 333 个函数 0 超标。**仍未发出任何真实坚果云请求**。<br>此前：2026-11-29（**T-201b 阶段三 / 四完成**：HTTP 传输层已改为流式接口（`send_file` / `download_to`），上传不再整文件进内存；坚果云已注册进 `provider_ids()` 与 `NetdiskClient::new`，构造与枚举不触网；生产 ureq 传输层仍待 ADR-006 批准，当前以 `UnavailableTransport` 占位并在登录时明确返回 `Network`。<br>此前：2026-11-29（**MVP 正式锁定**：T-005R 的 Go 判定获用户批准，MVP 锁定坚果云（第一家）+ 百度网盘（第二家），`docs/SCOPE.md` §4.1 已落定；百度登录路径按 A/B/C 分档校正——A 尚不具备完整独立实现条件、B 仍需攻关、C 为优先实现路径；新增 **T-201b 坚果云生产 HTTP 传输层**任务卡，ADR-006 提案待批准，未新增任何 HTTP 客户端依赖。<br>此前：2026-11-28（**T-003 / T-103 完成**：仪器测试在 CI 真实跑通 —— `build` run 46150707856 于 API 36 模拟器上 22 条用例全绿（T-003 十项 + T-103 十二项），APK 产物已下载核验；期间记录 android-37 镜像 RegionSampling 崩溃与三条测试自身缺陷的修复。<br>此前：2026-11-28（**T-101 / T-102 完成**：统一 Provider 接口（模型 / 认证输入 / 不透明会话 / 十类统一错误 / 九项操作 / UniFFI 句柄导出）与两个行为不同的 MockProvider 已落地，Rust 单元测试 12 个全绿（含同一套契约测试对两个实现各跑一遍），CI 新增 Rust 测试步骤且 Android 构建与双 ABI 检查未受影响。<br>此前：2026-11-28（**T-006 最终一致性校正完成**：`t_cuid`/`t_appname` 字段来源更正（索引 38/39 曾写反）、`i()` 已确认进入最终请求、`sf_zid` 七分支与 62 位常量已闭环、验证码 WebView 与坚果云 R27 统一口径并新增「A 密码路径同样存在 50052 挑战分支」；三路径档位不变（A 可行 / B 需攻关 / C 可行）；T-005 历史 No-Go 未改写、MVP 未锁定、未启动阶段 2。<br>此前：2026-11-28（**T-006 补充收口完成**：`libbaiduprotect_sec.so` 已闭环、短信发码已取证但 **B 路径降级为「需攻关」**、扫码 `hostDeviceId` 已闭环为「官方不生成」、`cuid` 官方算法已定位；百度整体仍判「原生登录可行」但成立路径收窄为 A/C；T-005 历史 No-Go 未改写、MVP 未锁定。<br>此前：2026-11-28（T-006 完成：百度改判「原生登录可行（静态可行，动态未验证）」，硬准入数量 1 → 2；T-005 的历史 No-Go 结论未改写、MVP 未锁定；此前 T-002c / T-002d / T-005 完成、T-002e 第 3 轮已归档）
 - 一个任务一节
 
 ## 编号索引
@@ -2455,6 +2455,46 @@ Kotlin（`app/src/main/kotlin/com/netdiskhub/app/`）：
 - 真实账号下 `permission` 字段的实际取值与官方过滤结果是否一致。
 - 多空间账号在真机上切换后能否读到期望的目录。
 - 上述界面改动在真机上的实际观感。
+### 固定签名与文件浏览界面重做（2026-12-09）
+
+真机反馈的第二批问题：每个 CI 构建出来的 APK 签名都不同、重装后必须重新登录、目录页没有文件管理界面该有的层次。以下为对应改动，**CI 已全绿（build run 48227627378、test run 48227627093）**。
+
+#### 问题一：每次构建签名都不同
+
+| 环节 | 事实 | 改动 |
+|---|---|---|
+| 密钥来源 | debug 构建用 Gradle 自动生成的 `~/.android/debug.keystore`；CI runner 每次都是全新虚拟机，这条密钥每次都重新生成 | 从仓库 Secrets 还原项目自有的固定密钥（PKCS12 / RSA 4096），debug 与 release 共用 |
+| 后果 | 实测两个历史 APK 的证书 SHA-256 分别是 `13d52463…bb754` 与 `7daf793f…7ca6f`，DN 都是 `C=US, O=Android, CN=Android Debug`；同包名不同证书使覆盖安装被拒绝（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`），只能卸载重装，数据同时被清空 | 证书固定后可直接覆盖升级 |
+| 会话是否持久 | `AppController` 的 `session: SessionHandle?` 只在内存，`logout()` 与 `close()` 都会清掉；全仓只有 `AndroidClientEnvironment` 用 SharedPreferences（且只存 machine_name） | 本批**不改**会话持久化，属独立任务 |
+
+改动落在 `app/build.gradle.kts` 与 `.github/workflows/build.yml`：`fixedKeystore` 由 `NETDISKHUB_KEYSTORE_PATH` 决定，四个环境变量（路径 / store 密码 / alias / key 密码）由新增的「Restore fixed signing key」步骤统一写入 `GITHUB_ENV`；缺密钥时回落到 Gradle 默认签名，保证无密钥也能构建。**密钥不落仓库、不进 artifact、日志不打印指纹。**
+
+CI 实测（build run 48227627378）：密钥步骤通过 `keytool -list` 断言；产物 `apksigner verify --print-certs` 输出 `Signer #1 certificate DN: CN=NetdiskHub, OU=Personal, O=NetdiskHub, L=Local, C=CN`、`SHA-256 digest: 09077b0f5256a2c870fea60441c8cd99837d03d0d539dc6c97049dba8deb9d72`，与本地密钥一致 → **证书已固定（CI 已验证）**。
+
+#### 问题二：目录页不像文件管理界面
+
+改动前目录页只有「一行标题 + 一行按钮 + 一列纯文字条目」，没有面包屑、搜索、排序、类型区分和条目计数。
+
+| 部分 | 改动 |
+|---|---|
+| 展示逻辑 | 新增 `ui/FilePresentation.kt`（纯函数，可在宿主机 JVM 单测）：按扩展名判定 `FileKind`（FOLDER / PDF / IMAGE / VIDEO / AUDIO / DOCUMENT / SHEET / SLIDE / ARCHIVE / CODE / TEXT / OTHER）、文字徽标（PDF / IMG / VID / AUD / DOC / XLS / PPT / ZIP / &lt;/&gt; / TXT / FILE）、大小写不敏感过滤、目录恒在文件前的稳定排序、修改时间格式化、面包屑分段、空态文案、条目计数 |
+| 界面结构 | `NetdiskHubApp.kt` 重写为「顶部栏 + 面包屑 + 搜索排序 + 列表 + 加载更多」；面包屑每段可点回退；搜索只过滤已加载条目、**不发任何请求**；排序按维度翻转；首次加载用与真实条目同形的骨架屏；40dp 圆角徽标区分目录与文件 |
+| 主题 | 背景从纯白改为浅灰蓝 `0xFFEFF3FA`，白色卡片才有层次；补齐 `secondaryContainer` / `primaryContainer` 一组容器色 |
+| 图标 | **未新增图标依赖**（APK 内 0 个 Compose 图标类，引入需批准）。改用自适应启动图标 vector 资源 + 纯文字徽标 |
+
+#### 新增测试
+
+- Kotlin JVM 新增 36 条：`FilePresentationTest.kt` 27 条（扩展名 / 类型判定 / 徽标 / 过滤 / 排序 / 时间 / 副标题 / 面包屑 / 空态 / 计数 / 排序标签）与 `AppControllerTest.kt` 6 条（本地过滤不发请求、清空恢复、同维翻转、异维回升序、面包屑回退、回退到当前层不重载）、`DirectoryTrailTest.kt` 3 条（截断 / 越界 / 组合过滤排序）。
+- 门禁：`scripts/verify-jvm-tests.py` MIN_TESTS 103 → **130**（CI 实跑 134 条），删去已删除的 `EntryLabelTest` 5 条用例名、补进 36 条新用例名。
+- 删除死代码：`ui/EntryDisplay.kt` 与 `ui/EntryLabelTest.kt`（重做后已无调用方）。
+- 质量门禁：`quality-gate` run **48229543404** success —— `lint exit=0`、`kotlin totals: tests=134 failures=0 errors=0 skipped=0`、`crap: methods=369 over_threshold=0 threshold=6.00`、rust job 220 条通过。
+
+#### 仍未验证
+
+- 固定签名后的覆盖安装与升级在真机上是否一次成功（需用户装新包覆盖旧包）。
+- 重装仍会重新登录（会话不持久），属已知限制，未在本批处理。
+- 新界面的实际观感与滚动性能只在 CI 编译与仪器测试层面验证过，未做真机目视核对。
+- 搜索仅作用于已加载条目，未加载的分页内容不参与匹配。
 ### 仍未验证
 
 - 真实服务端是否仍返回 needRealCaptcha。

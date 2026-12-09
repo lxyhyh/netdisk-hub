@@ -4,6 +4,46 @@
 
 ## [未发布]
 
+### 固定签名与文件浏览界面重做（2026-12-09）
+
+**结论：每个 CI 构建出来的 APK 都换了证书，导致覆盖安装被系统拒绝、只能卸载重装，数据随之清空 —— 这就是「每次重装都要重新登录」的直接原因。改为从仓库 Secrets 还原项目自有的固定密钥后，证书稳定为 `CN=NetdiskHub`（SHA-256 `09077b0f…b9d72`）。同时把目录页从「一行标题 + 一列纯文字」重做成面包屑 / 搜索 / 排序 / 类型徽标 / 空态与骨架屏的完整界面，展示逻辑抽成纯函数以便宿主机单测。`build` 与 `test` 两个 workflow 已在 CI 实跑全绿。**
+
+#### 新增
+
+- `app/src/main/kotlin/com/netdiskhub/app/ui/FilePresentation.kt`（226 行）：`FileKind` / `SortOption` 两个枚举、`extensionOf` / `kindOf` / `badgeLabel` / `filterEntries` / `sortEntries` / `formatModified` / `subtitleOf` / `breadcrumbLabel` / `emptyMessage` / `countLabel` / `sortLabel`。全部纯函数，不碰 Android 框架。
+- `app/src/main/res/drawable/ic_launcher_foreground.xml`、`app/src/main/res/values/colors.xml`、`app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml`：自适应启动图标（云 + 折角文件）。
+- `app/src/test/kotlin/com/netdiskhub/app/ui/FilePresentationTest.kt`：27 条用例覆盖上述全部函数的分支。
+
+#### 修改
+
+- `app/build.gradle.kts`：新增 `signingConfigs` 的 `fixed` 配置（密钥路径取自 `NETDISKHUB_KEYSTORE_PATH`），`debug` 与 `release` 共用；无密钥时回落 Gradle 默认签名。
+- `.github/workflows/build.yml`：新增「Restore fixed signing key」步骤，从四个 Secrets 还原密钥并用 `keytool -list` 断言可用，四个环境变量统一写入 `GITHUB_ENV`。
+- `app/src/main/kotlin/com/netdiskhub/app/ui/NetdiskHubApp.kt`（628 行）：整份重写为 `BreadcrumbBar` + `SearchAndSortBar` + `DirectoryBody` + `PagingFooter`；`EntryRow` 用 40dp 圆角徽标 + 名称 + 副标题。
+- `app/src/main/kotlin/com/netdiskhub/app/ui/theme/NetdiskTheme.kt`：背景改浅灰蓝 `0xFFEFF3FA`，补 `secondaryContainer` / `primaryContainer` 容器色。
+- `app/src/main/kotlin/com/netdiskhub/app/ui/AppController.kt`：新增 `onQueryChanged` / `clearQuery` / `sortBy` / `jumpTo`，`toEntry` 透传 `modifiedMs`。
+- `app/src/main/kotlin/com/netdiskhub/app/ui/AppUiState.kt`：新增 `query` / `sortOption` / `sortAscending` 与计算属性 `visibleEntries` / `searching`。
+- `app/src/main/kotlin/com/netdiskhub/app/ui/DirectoryTrail.kt`：新增 `trailTo(trail, index)`。
+- `app/src/main/AndroidManifest.xml`：`<application>` 补 `android:icon` 与 `android:roundIcon`。
+- `scripts/verify-jvm-tests.py`：MIN_TESTS 103 → 130，同步替换必需用例名。
+
+#### 修复
+
+- 目录页原本没有面包屑、只能逐级「返回上级」，深层目录需要点多次；改为面包屑每段可直接跳回。
+- 搜索此前完全不存在，长目录只能靠肉眼滚动；改为本地过滤且**不产生任何网络请求**（有用例断言调用数不变）。
+- 条目行此前没有任何视觉区分，目录与文件只差一个前缀字符；改为徽标容器 + 副标题（大小 / 修改时间）。
+
+#### 测试与产物
+
+- CI：`build` run 48227627378 success（`BUILD SUCCESSFUL in 2m 31s`，仪器测试 `Starting 41 tests` / `Finished 41 tests` / `tests=41 failures=0 errors=0 skipped=0`）；`test` run 48227627093 success（Kotlin JVM 134 条）。
+- APK：artifact `app-debug-apk`，35646865 B，sha256 `c42391855b6ee2f1ba53809a335de10dff6751c4e5f36a15923e04d883945bd4`；`apksigner verify --print-certs` 输出 `CN=NetdiskHub, OU=Personal, O=NetdiskHub, L=Local, C=CN` / `SHA-256 digest: 09077b0f5256a2c870fea60441c8cd99837d03d0d539dc6c97049dba8deb9d72`。
+
+#### 说明
+
+- **顺带回答「为什么重装要重新登录」的两个原因**：其一是签名变化使覆盖安装变成卸载重装；其二是 `AppController` 的会话只在内存、`logout()` 与 `close()` 都会清掉，全仓没有任何 token / session 持久化。前者已修复，后者属独立任务，本批未处理。
+- 图标**没有**引入 `material-icons-extended`（APK 内 0 个 Compose 图标类，新增依赖需先出 ADR），改用 vector 资源与文字徽标。
+- 密钥文件在 `reverse/keys/`（被 `.gitignore` 忽略），四个 Secrets 已写入仓库；日志与文档只写指纹前缀，不写密钥内容。
+- 界面重做**未做真机目视核对**，仅在 CI 完成编译与仪器测试。
+
 ### 坚果云真机反馈修复：宽松 JSON 解析 + 空间权限过滤 + 界面重做（2026-12-09）
 
 **结论：真机首次登录跑通后暴露两个问题 —— 只看到官方下发的示例文件、界面没有视觉层次。根因一半是协议侧：`json.rs` 的严格取值把官方宽松类型的响应（字符串数字、字符串布尔）读成 0 / false，导致 sandboxId 与 magic 变 0；同时完全没有解析 `permission`，官方的空间过滤没复刻。另一半是界面只做到「功能验证级」。本批补齐三件事：JSON 宽松读取、空间权限过滤与多空间切换、Material 3 主题化界面。**
