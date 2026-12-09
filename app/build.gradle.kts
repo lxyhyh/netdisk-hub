@@ -210,6 +210,22 @@ androidComponents {
     }
 }
 
+// ---------------------------------------------------------------------------
+// 固定签名
+//
+// debug 构建默认使用 Gradle 自动生成的 ~/.android/debug.keystore，而每个 CI runner
+// 都是全新虚拟机，这条密钥每次都重新生成 —— 于是「同一个包名、不同证书」，覆盖安装
+// 直接失败（INSTALL_FAILED_UPDATE_INCOMPATIBLE），应用数据同时被清掉，表现为每次
+// 装完都要重新登录。
+//
+// 这里让 debug 与 release 都使用同一条项目自己的密钥。密钥文件不进 Git：CI 从仓库
+// Secrets 解码到 RUNNER_TEMP 后通过 NETDISKHUB_KEYSTORE_PATH 指过来。本地没有密钥
+// 时回落到 Gradle 默认 debug 签名，保证无密钥也能构建（产物证书不同，不能互相覆盖
+// 安装）。
+// ---------------------------------------------------------------------------
+private val fixedKeystore: File? =
+    System.getenv("NETDISKHUB_KEYSTORE_PATH")?.let(::File)?.takeIf { it.isFile }
+
 android {
     namespace = "com.netdiskhub.app"
 
@@ -245,11 +261,30 @@ android {
         compose = true
     }
 
+    // 有固定密钥就用它；没有则不声明，AGP 会自动回落到默认 debug 签名。
+    signingConfigs {
+        if (fixedKeystore != null) {
+            create("fixed") {
+                storeFile = fixedKeystore
+                storePassword = System.getenv("NETDISKHUB_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("NETDISKHUB_KEY_ALIAS") ?: "netdiskhub"
+                keyPassword = System.getenv("NETDISKHUB_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (fixedKeystore != null) {
+                signingConfig = signingConfigs.getByName("fixed")
+            }
         }
         debug {
+            // 有固定密钥时用它签 debug 包，保证每次 CI 产出的证书一致、能覆盖安装。
+            if (fixedKeystore != null) {
+                signingConfig = signingConfigs.getByName("fixed")
+            }
             // T-104 Gate 4 的数据来源：JVM 单测覆盖率。
             // AGP 9 里旧的 isTestCoverageEnabled 已废弃，改名为 enableUnitTestCoverage。
             // 只有 debug 打开：release 不需要，也不希望 release 产物带 JaCoCo 插桩。

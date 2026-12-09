@@ -45,6 +45,36 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # 固定签名：debug 包若用 Gradle 自动生成的 debug.keystore，每个 runner 都是全新
+      # 虚拟机、证书每次都不同，覆盖安装会被系统拒绝（INSTALL_FAILED_UPDATE_INCOMPATIBLE）
+      # 并清掉应用数据。这里从仓库 Secrets 还原同一条项目密钥，证书就不再变化。
+      # 密钥只落在 runner 的临时目录，不进仓库、不进 artifact、不打印内容。
+      - name: Restore fixed signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.NETDISKHUB_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.NETDISKHUB_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.NETDISKHUB_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.NETDISKHUB_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KEYSTORE_BASE64:-}" ]; then
+            echo "::error::缺少 NETDISKHUB_KEYSTORE_BASE64，无法还原固定签名密钥"
+            exit 1
+          fi
+          KEYSTORE_PATH="${RUNNER_TEMP}/netdiskhub.jks"
+          printf %s "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+          # 断言它真是一条可用密钥，而不是空文件或坏 base64。
+          keytool -list -keystore "$KEYSTORE_PATH" -storepass "$KEYSTORE_PASSWORD" > /dev/null
+          # 四个值都写进 GITHUB_ENV：后续任何会签名的 gradle 任务（assembleDebug、
+          # connectedDebugAndroidTest 等）都要能读到，否则签名配置拿到空密码会失败。
+          echo "NETDISKHUB_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+          echo "NETDISKHUB_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "NETDISKHUB_KEY_ALIAS=${KEY_ALIAS}" >> "$GITHUB_ENV"
+          echo "NETDISKHUB_KEY_PASSWORD=${KEY_PASSWORD}" >> "$GITHUB_ENV"
+          echo "已还原固定签名密钥（证书指纹不打印，避免把身份信息写进公开日志）"
+
+
       - name: Set up Gradle 9.7.0
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -127,6 +157,10 @@ jobs:
       # 这一步同时触发 cargoNdkBuild（cargo ndk 交叉编译）与
       # generateUniffiBindings（cargo build uniffi-bindgen + 抽元数据生成绑定）
       - name: Build debug APK
+        env:
+          NETDISKHUB_KEYSTORE_PASSWORD: ${{ secrets.NETDISKHUB_KEYSTORE_PASSWORD }}
+          NETDISKHUB_KEY_ALIAS: ${{ secrets.NETDISKHUB_KEY_ALIAS }}
+          NETDISKHUB_KEY_PASSWORD: ${{ secrets.NETDISKHUB_KEY_PASSWORD }}
         run: gradle :app:assembleDebug --no-daemon --stacktrace
 
       # 绑定文件必须真的生成到 AGP 的变体源目录里，且内容含探针入口；
