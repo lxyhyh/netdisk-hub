@@ -4,6 +4,45 @@
 
 ## [未发布]
 
+### Material 3 界面重做（2026-12-10）
+
+**结论：上一版用了 material3 组件但布局是手拼的，不符合 MD3 的层次与组件语义；本轮按 MD3 重做顶栏、搜索、排序、列表与状态反馈，全部图标为手绘 VectorDrawable，未新增任何依赖。`build` / `test` / `quality-gate` 三个 workflow 已在 CI 实跑全绿，界面只在模拟器与仪器测试中渲染过，未在真机目视核对。**
+
+#### 新增
+
+- `app/src/main/res/drawable/` 下 21 个手绘 `VectorDrawable`：`ic_folder`、`ic_file_generic` 与 11 个具体类型图标、`ic_refresh`、`ic_arrow_back`、`ic_close`、`ic_exit`、`ic_search`、`ic_chevron_right`、`ic_swap`、`ic_inbox`、`ic_warning`。
+- `app/src/main/kotlin/com/netdiskhub/app/ui/icons/FileIcons.kt`：`FileKind` 到 drawable 的映射表与 `fileKindIcon(kind)`，用 `getOrDefault` 而非 `when`，避免无谓的分支抬高圈复杂度。
+- `app/src/main/kotlin/com/netdiskhub/app/ui/BrowseLabels.kt`：顶栏标题 / 副标题 / 空间菜单标签 / 排序后缀 / 排序按钮标签 / 面包屑显示判定 / 刷新按钮无障碍标签，全部纯函数。
+- `app/src/main/kotlin/com/netdiskhub/app/ui/BrowseScreen.kt`：`BrowseTopBar`（`TopAppBar` + 返回 / 切换空间 / 刷新 / 退出）、`SearchField`、`PathTrail`、`SortSelector`（`SingleChoiceSegmentedButtonRow`）、`PullToRefreshBox`、`BrowseBody` 四态、`EntryRow`（`ListItem`）。
+- `app/src/main/kotlin/com/netdiskhub/app/ui/LoginScreen.kt`：从原 `NetdiskHubApp.kt` 拆出的独立登录页。
+- `app/src/debug/kotlin/com/netdiskhub/app/ui/preview/UiPreviewActivity.kt` 与 `app/src/androidTest/kotlin/com/netdiskhub/app/UiScreenshotTest.kt`：仅 debug 的预览宿主，渲染 6 个固定状态并写入系统相册，供 CI 拉取后人工核对。
+- `app/src/test/kotlin/com/netdiskhub/app/ui/BrowseLabelsTest.kt`：13 条 JVM 用例。
+- `scripts/describe_pngs.py`：读 PNG 头输出尺寸与字节数，非 PNG 返回 1。
+
+#### 修改
+
+- `ui/NetdiskHubApp.kt`：改为 `Scaffold` + `SnackbarHostState` + `when { verificationVisible / loggedIn / else }`，展示层交给 `BrowseScreen` 与 `LoginScreen`。
+- `.github/workflows/quality-gate.yml`：CRAP `--exclude` 追加 `ui.BrowseScreenKt`、`ui.LoginScreenKt`、`ui.preview.UiPreviewActivity`。
+- `scripts/tool-compat/crap_from_jacoco.py`：`_matches` 补上嵌套类前缀匹配（字节码里嵌套类与匿名 lambda 用 `$` 连接，原实现只认 `.`，已 `--exclude` 的 `FooKt` 子类仍被计入 CRAP）。
+- `scripts/verify-jvm-tests.py` MIN_TESTS 130 → 143；`scripts/verify-android-test-results.py` EXPECTED_MIN 41 → 42。
+
+#### 修复
+
+- `BrowseLabelsKt.topBarTitle` 的链式 `?.` / `takeIf` / `ifEmpty` 让圈复杂度达到 8，覆盖率 100% 时 CRAP 恒等于 8 仍超标；拆成 `trimmedSpaceName` 与 `providerFallback`。
+- `AppControllerIntegrationTest` 的分页用例在登录后立刻断言 `hasMore`，而 `onLoginSuccess` 与 `reload()` 之间存在「登录已完成、首屏尚未落地」的中间态；`login()` 改为再等一次「首屏目录落地」，`loadMore()` 的等待补上条目数变化。
+
+#### 测试与产物
+
+- CI：`build` run **48449563562** success（`BUILD SUCCESSFUL`，仪器 `tests=42 failures=0 errors=0 skipped=0`，6 张截图全部拉取成功）；`test` run **48449563527** success；`quality-gate` run **48450817399**（headSha 52cb89b）success —— `lint exit=0`、`kotlin totals: tests=147`、`crap: methods=400 over_threshold=0 threshold=6.00`（worst = `BrowseActionBridge.open` CRAP=6.00）。
+- `tool-compat` 首次 48446472872 失败于 `Plugin [id: pl.droidsonroids.pitest, version: 0.3.0] was not found`；同一坐标手工验证可解析（HTTP 200），重跑 48448682568 success，判定为插件仓库解析的瞬时故障，未改代码。
+- APK artifact `app-debug-apk` 13375314 B。
+
+#### 说明
+
+- 未引入图标库、未引入第三方 UI 框架、未新增 Gradle 依赖，因此没有 ADR。
+- 未添加 FAB：当前没有需要常驻的新建入口。
+- 部署与真实网盘行为未涉及；本批只改界面与测试，登录 / 目录 / 分页 / 下载的业务逻辑未变。
+
 ### 固定签名与文件浏览界面重做（2026-12-09）
 
 **结论：每个 CI 构建出来的 APK 都换了证书，导致覆盖安装被系统拒绝、只能卸载重装，数据随之清空 —— 这就是「每次重装都要重新登录」的直接原因。改为从仓库 Secrets 还原项目自有的固定密钥后，证书稳定为 `CN=NetdiskHub`（SHA-256 `09077b0f…b9d72`）。同时把目录页从「一行标题 + 一列纯文字」重做成面包屑 / 搜索 / 排序 / 类型徽标 / 空态与骨架屏的完整界面，展示逻辑抽成纯函数以便宿主机单测。`build` 与 `test` 两个 workflow 已在 CI 实跑全绿。**

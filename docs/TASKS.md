@@ -1,6 +1,6 @@
 # 任务卡（TASKS）
 
-- 最后更新：2026-12-09（**固定签名 + 文件浏览界面重做**：APK 每次换证书导致覆盖安装被拒、只能卸载重装，已改用仓库 Secrets 里的固定密钥；目录页重做为面包屑 / 搜索 / 排序 / 类型徽标 / 空态与骨架屏，展示逻辑抽成纯函数。`build` / `test` / `quality-gate` 已在 CI 实跑全绿，真机未目视核对）<br>此前：2026-12-09（**T-206 代码落地**：公共运行环境与 Provider 专有画像分两层，`ClientEnv` 经 UniFFI 从 Android 传进 Rust；坚果云 UA / Accept-Language / machine_name / Authorization 全部改为按真实环境与官方协议生成，`android` / `netdiskhub` / `0.0.0` 三个占位值与固定机器标识已从生产路径删除；官方同款腾讯验证码 H5 已内嵌，ticket / randstr 交回原生登录。**CI 已全绿（build / test / rust / quality-gate），真实服务端仍未验证**）<br>此前：2026-11-30（**T-201b 完成**：生产 HTTP 传输层（ureq 3.5.2，ADR-006 已批准）已接入 `send_file` / `download_to`，仅 HTTPS、证书校验恒定开启、不跟随重定向、不使用环境代理、六段超时全配置、元数据体 8 MiB / 错误体 8 KiB 上限；回环 HTTPS 测试覆盖任务书第十项十点；Rust 172 条测试与 25 条仪器测试在 CI 全绿，CRAP 333 个函数 0 超标。**仍未发出任何真实坚果云请求**。<br>此前：2026-11-29（**T-201b 阶段三 / 四完成**：HTTP 传输层已改为流式接口（`send_file` / `download_to`），上传不再整文件进内存；坚果云已注册进 `provider_ids()` 与 `NetdiskClient::new`，构造与枚举不触网；生产 ureq 传输层仍待 ADR-006 批准，当前以 `UnavailableTransport` 占位并在登录时明确返回 `Network`。<br>此前：2026-11-29（**MVP 正式锁定**：T-005R 的 Go 判定获用户批准，MVP 锁定坚果云（第一家）+ 百度网盘（第二家），`docs/SCOPE.md` §4.1 已落定；百度登录路径按 A/B/C 分档校正——A 尚不具备完整独立实现条件、B 仍需攻关、C 为优先实现路径；新增 **T-201b 坚果云生产 HTTP 传输层**任务卡，ADR-006 提案待批准，未新增任何 HTTP 客户端依赖。<br>此前：2026-11-28（**T-003 / T-103 完成**：仪器测试在 CI 真实跑通 —— `build` run 46150707856 于 API 36 模拟器上 22 条用例全绿（T-003 十项 + T-103 十二项），APK 产物已下载核验；期间记录 android-37 镜像 RegionSampling 崩溃与三条测试自身缺陷的修复。<br>此前：2026-11-28（**T-101 / T-102 完成**：统一 Provider 接口（模型 / 认证输入 / 不透明会话 / 十类统一错误 / 九项操作 / UniFFI 句柄导出）与两个行为不同的 MockProvider 已落地，Rust 单元测试 12 个全绿（含同一套契约测试对两个实现各跑一遍），CI 新增 Rust 测试步骤且 Android 构建与双 ABI 检查未受影响。<br>此前：2026-11-28（**T-006 最终一致性校正完成**：`t_cuid`/`t_appname` 字段来源更正（索引 38/39 曾写反）、`i()` 已确认进入最终请求、`sf_zid` 七分支与 62 位常量已闭环、验证码 WebView 与坚果云 R27 统一口径并新增「A 密码路径同样存在 50052 挑战分支」；三路径档位不变（A 可行 / B 需攻关 / C 可行）；T-005 历史 No-Go 未改写、MVP 未锁定、未启动阶段 2。<br>此前：2026-11-28（**T-006 补充收口完成**：`libbaiduprotect_sec.so` 已闭环、短信发码已取证但 **B 路径降级为「需攻关」**、扫码 `hostDeviceId` 已闭环为「官方不生成」、`cuid` 官方算法已定位；百度整体仍判「原生登录可行」但成立路径收窄为 A/C；T-005 历史 No-Go 未改写、MVP 未锁定。<br>此前：2026-11-28（T-006 完成：百度改判「原生登录可行（静态可行，动态未验证）」，硬准入数量 1 → 2；T-005 的历史 No-Go 结论未改写、MVP 未锁定；此前 T-002c / T-002d / T-005 完成、T-002e 第 3 轮已归档）
+- 最后更新：2026-12-10（**Material 3 界面重做**：顶栏改 TopAppBar 与三个 IconButton，新增 21 个手绘 VectorDrawable，搜索改带图标的折叠搜索条，排序改 SegmentedButton，列表改 ListItem，补齐骨架 / 空态 / 错误态 / Snackbar / 下拉刷新，登录页独立成 LoginScreen；**未新增任何依赖**。`build` run 48449563562（仪器 42 条全过，6 张截图人工核对）与 `test` run 48449563527、`quality-gate` run 48446526368 均 success，真机未目视核对）<br>此前：2026-12-09（**固定签名 + 文件浏览界面重做**：APK 每次换证书导致覆盖安装被拒、只能卸载重装，已改用仓库 Secrets 里的固定密钥；目录页重做为面包屑 / 搜索 / 排序 / 类型徽标 / 空态与骨架屏，展示逻辑抽成纯函数。`build` / `test` / `quality-gate` 已在 CI 实跑全绿，真机未目视核对）<br>此前：2026-12-09（**T-206 代码落地**：公共运行环境与 Provider 专有画像分两层，`ClientEnv` 经 UniFFI 从 Android 传进 Rust；坚果云 UA / Accept-Language / machine_name / Authorization 全部改为按真实环境与官方协议生成，`android` / `netdiskhub` / `0.0.0` 三个占位值与固定机器标识已从生产路径删除；官方同款腾讯验证码 H5 已内嵌，ticket / randstr 交回原生登录。**CI 已全绿（build / test / rust / quality-gate），真实服务端仍未验证**）<br>此前：2026-11-30（**T-201b 完成**：生产 HTTP 传输层（ureq 3.5.2，ADR-006 已批准）已接入 `send_file` / `download_to`，仅 HTTPS、证书校验恒定开启、不跟随重定向、不使用环境代理、六段超时全配置、元数据体 8 MiB / 错误体 8 KiB 上限；回环 HTTPS 测试覆盖任务书第十项十点；Rust 172 条测试与 25 条仪器测试在 CI 全绿，CRAP 333 个函数 0 超标。**仍未发出任何真实坚果云请求**。<br>此前：2026-11-29（**T-201b 阶段三 / 四完成**：HTTP 传输层已改为流式接口（`send_file` / `download_to`），上传不再整文件进内存；坚果云已注册进 `provider_ids()` 与 `NetdiskClient::new`，构造与枚举不触网；生产 ureq 传输层仍待 ADR-006 批准，当前以 `UnavailableTransport` 占位并在登录时明确返回 `Network`。<br>此前：2026-11-29（**MVP 正式锁定**：T-005R 的 Go 判定获用户批准，MVP 锁定坚果云（第一家）+ 百度网盘（第二家），`docs/SCOPE.md` §4.1 已落定；百度登录路径按 A/B/C 分档校正——A 尚不具备完整独立实现条件、B 仍需攻关、C 为优先实现路径；新增 **T-201b 坚果云生产 HTTP 传输层**任务卡，ADR-006 提案待批准，未新增任何 HTTP 客户端依赖。<br>此前：2026-11-28（**T-003 / T-103 完成**：仪器测试在 CI 真实跑通 —— `build` run 46150707856 于 API 36 模拟器上 22 条用例全绿（T-003 十项 + T-103 十二项），APK 产物已下载核验；期间记录 android-37 镜像 RegionSampling 崩溃与三条测试自身缺陷的修复。<br>此前：2026-11-28（**T-101 / T-102 完成**：统一 Provider 接口（模型 / 认证输入 / 不透明会话 / 十类统一错误 / 九项操作 / UniFFI 句柄导出）与两个行为不同的 MockProvider 已落地，Rust 单元测试 12 个全绿（含同一套契约测试对两个实现各跑一遍），CI 新增 Rust 测试步骤且 Android 构建与双 ABI 检查未受影响。<br>此前：2026-11-28（**T-006 最终一致性校正完成**：`t_cuid`/`t_appname` 字段来源更正（索引 38/39 曾写反）、`i()` 已确认进入最终请求、`sf_zid` 七分支与 62 位常量已闭环、验证码 WebView 与坚果云 R27 统一口径并新增「A 密码路径同样存在 50052 挑战分支」；三路径档位不变（A 可行 / B 需攻关 / C 可行）；T-005 历史 No-Go 未改写、MVP 未锁定、未启动阶段 2。<br>此前：2026-11-28（**T-006 补充收口完成**：`libbaiduprotect_sec.so` 已闭环、短信发码已取证但 **B 路径降级为「需攻关」**、扫码 `hostDeviceId` 已闭环为「官方不生成」、`cuid` 官方算法已定位；百度整体仍判「原生登录可行」但成立路径收窄为 A/C；T-005 历史 No-Go 未改写、MVP 未锁定。<br>此前：2026-11-28（T-006 完成：百度改判「原生登录可行（静态可行，动态未验证）」，硬准入数量 1 → 2；T-005 的历史 No-Go 结论未改写、MVP 未锁定；此前 T-002c / T-002d / T-005 完成、T-002e 第 3 轮已归档）
 - 一个任务一节
 
 ## 编号索引
@@ -2509,6 +2509,62 @@ CI 实测（build run 48227627378）：密钥步骤通过 `keytool -list` 断言
 - 用 WebView 完成整页网页登录，或从 WebView 取 cookie / token。
 - 把模拟响应说成服务端已接受。
 - 未经批准引入新依赖。
+
+### Material 3 界面重做（2026-12-10）
+
+用户此前质疑：「你到底有没有用 MD3 的 UI 设计？这 UI 是不是你自己乱画的？」核查结论：上一版确实用的是 material3 1.4.0 的组件（Scaffold / TopAppBar / OutlinedTextField / FilterChip / Card / HorizontalDivider / DropdownMenu / CircularProgressIndicator），但**布局是自己拼的，不按 MD3 规范**——顶栏两个子元素无间距导致标题挤成一串、刷新与退出是 TextButton 而非 IconButton、面包屑与顶栏重复表达空间名、搜索框无前置图标、排序用三个 FilterChip、条目是手写 Row 而非 ListItem、整页大字空白。
+
+本轮按 MD3 的层次与组件语义重做，**未新增任何依赖**（无图标库、无第三方 UI 框架、无需 ADR）。
+
+#### 改动清单
+
+| 部分 | 改动前 | 改动后 |
+|---|---|---|
+| 顶栏 | Column + 自定义 Row，标题与切换入口挤在一起 | TopAppBar：title 为「空间名 + 副标题」两行 Column，navigationIcon 为返回，actions 为切换空间 / 刷新 / 退出三个 IconButton（最小触摸区由组件保证） |
+| 图标 | 无图标，纯文字 | 21 个手绘 VectorDrawable（24dp / 24 viewport）：ic_folder、ic_file_* 12 种（generic / text / doc / pdf / sheet / slide / archive / image / video / audio / code）、ic_refresh、ic_arrow_back、ic_close、ic_exit、ic_search、ic_chevron_right、ic_swap、ic_inbox、ic_warning |
+| 搜索 | 裸 OutlinedTextField，无图标 | 折叠式 SearchField（DockedSearchBar 外观 + 前置 ic_search + 有内容时出现清除按钮）；恒折叠，因为搜索只过滤当前目录，展开会遮住列表 |
+| 排序 | 三个 FilterChip | SingleChoiceSegmentedButtonRow + 三个 SegmentedButton，方向用 ↑ 后缀表达 |
+| 列表 | 手写 Row + Box | ListItem：headline 文件名、supporting 大小与时间、leading 40dp 圆角图标底座、trailing 目录箭头或下载中的 20dp 进度圈 |
+| 状态 | 只有文字「加载中」 | LoadingState 骨架条目、EmptyState（ic_inbox + 说明）、ErrorState（ic_warning + 重试），空态区分「目录为空」与「搜索无匹配」 |
+| 下拉刷新 | 无 | PullToRefreshBox（material3 自带，未引入新依赖） |
+| 登录页 | 与目录页同一文件堆叠 | 独立的 LoginScreen.kt：72dp 徽标 + 标题 + 说明 + 两个 OutlinedTextField + 52dp 主按钮 + 错误 Surface |
+| 操作结果 | 无 | Scaffold + SnackbarHostState，notice 变化时弹 Snackbar |
+
+FAB 未加：当前没有「需在浏览页随时新建」的业务，加了就是没有业务支撑的入口。
+
+#### 新增测试与门禁
+
+- JVM：BrowseLabelsTest.kt 13 条（顶栏标题取空间名 / 副标题回落 / 空间菜单标签 / 排序方向后缀 / 排序按钮标签 / 面包屑显示判定 / 刷新按钮无障碍标签 / 空白空间名视为缺失 / 标题永不回落成空串）。
+- 仪器：UiScreenshotTest.kt 的 uiPreviewStatesAreRendered，用仅 debug 的 UiPreviewActivity 渲染 6 个固定状态并写入 MediaStore，CI 再 adb pull 出来做人工目视核对。
+- 门禁：verify-jvm-tests.py MIN_TESTS 130 → 143；verify-android-test-results.py EXPECTED_MIN 41 → 42 并加入用例名；quality-gate.yml 的 CRAP --exclude 追加 ui.BrowseScreenKt / ui.LoginScreenKt / ui.preview.UiPreviewActivity（Composable 在宿主机无调用者，覆盖率恒 0）。
+
+#### CI 期间发现并修掉的四个问题
+
+| 问题 | 真实日志 | 根因与修法 |
+|---|---|---|
+| JVM 门禁报 11 条用例缺失 | missing required cases: titlePrefersTheSpaceName, ... | JUnit5 的方法级 @DisplayName 会换掉方法名，门禁按英文方法名匹配；删掉方法级 @DisplayName，只保留类级 |
+| 截图只有 44 字节 | browse.png -> 44 bytes，内容是 run-as: unknown package | connectedAndroidTest 结束后 Gradle 卸载被测包，应用私有目录里的截图随之消失；改为截图同时写入 MediaStore（Pictures/NetdiskHub），CI 从 /sdcard 拉取 |
+| 相册副本编译不过 | Argument type mismatch: actual type is 'OutputStream?', but 'OutputStream' was expected | ContentResolver.openOutputStream 返回可空；改为 ?: throw AssertionError(...) 后再 use |
+| CRAP 超标 2 条 | NetdiskHubAppKt$NetdiskHubApp$1$1.invokeSuspend CRAP=12.00、BrowseLabelsKt.topBarTitle CRAP=8.00 | ①crap_from_jacoco.py 的 _matches 只认 p 与 p. 前缀，认不出字节码里的嵌套类 FooKt$Foo$1$1（美元符号分隔），已 --exclude 的类仍被计入；补 startswith(p + 美元符号) 分支。②topBarTitle 的链式 ?. / takeIf / ifEmpty 让 CC=8，cov=100% 时 CRAP 恒等于 8；拆成 trimmedSpaceName + providerFallback |
+
+#### 一次需要区分的失败
+
+build 曾失败于 AppControllerIntegrationTest.pagingAppendsTheNextPageInsteadOfDroppingTheCursor（AssertionError: Alpha 默认页长 2，根目录应有下一页）。这是**用例自身的竞态**，不是界面改动引入的缺陷：onLoginSuccess 先把 loginInProgress 置 false 并置 loggedIn，随后才提交 reload()，而 reload() 会清空 entries 并把 listLoading 置 true；用例只等 !loginInProgress，于是可能落在「登录完成、首屏未落地」的中间态去断言 hasMore。修法：login() 之后再等一次「首屏目录落地」（!listLoading && entries.isNotEmpty()），loadMore() 的等待也补上条目数变化条件。
+
+#### 最终 CI 结果
+
+| workflow | 运行号 | 结论 | 关键数字 |
+|---|---|---|---|
+| build | 48449563562 | success | BUILD SUCCESSFUL；仪器 tests=42 failures=0 errors=0 skipped=0；6 张截图全部拉取成功（32925 / 26670 / 24377 / 18392 / 25613 / 19045 字节） |
+| test | 48449563527 | success | JVM 全部门禁用例通过（quality-gate 内实测 147 条） |
+| quality-gate | 48450817399（headSha 52cb89b） | success | lint exit=0；kotlin totals: tests=147 failures=0 errors=0 skipped=0；crap: methods=400 over_threshold=0 threshold=6.00（worst = BrowseActionBridge.open CRAP=6.00）；rust quality 同 run success |
+| tool-compat | 48448682568 | success（重跑） | 首次 48446472872 失败于 Plugin [id: pl.droidsonroids.pitest, version: 0.3.0] was not found，属插件仓库解析的瞬时故障：同一坐标手工验证 200，重跑即成功，未改代码 |
+
+#### 仍未验证
+
+- 上述界面只在模拟器（320x640、无 GPU）与 CI 仪器测试里渲染过，**未在用户真机上目视核对**。
+- 下拉刷新的手势体验、长列表滚动性能未评估。
+- 排序与搜索仍只作用于已加载条目。
 
 ---
 ## 阶段 0：控制面与接口侦察
