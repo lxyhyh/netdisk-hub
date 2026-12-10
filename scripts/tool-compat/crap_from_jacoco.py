@@ -64,7 +64,12 @@ def crap(comp, cov):
 def _matches(cls_name, prefixes):
     if not prefixes:
         return True
-    return any(cls_name == p or cls_name.startswith(p + ".") for p in prefixes)
+    # 嵌套类与匿名 lambda 在字节码里用 $ 连接，例如
+    # com.x.FooKt$Foo$1$1；只按 . 前缀匹配会漏掉它们。
+    for p in prefixes:
+        if cls_name == p or cls_name.startswith(p + ".") or cls_name.startswith(p + "$"):
+            return True
+    return False
 
 
 def collect(xml_path, includes=(), excludes=()):

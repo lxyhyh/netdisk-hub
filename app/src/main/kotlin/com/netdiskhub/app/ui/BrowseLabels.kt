@@ -7,8 +7,14 @@ package com.netdiskhub.app.ui
 
 /** 顶栏标题：优先显示当前空间名，没有空间信息时退回网盘名。 */
 fun topBarTitle(providerName: String, spaceName: String?): String =
+    trimmedSpaceName(spaceName) ?: providerFallback(providerName)
+
+/** 去掉首尾空白后仍为空的空间名视为「没有空间信息」。 */
+internal fun trimmedSpaceName(spaceName: String?): String? =
     spaceName?.trim()?.takeIf { it.isNotEmpty() }
-        ?: providerName.trim().ifEmpty { "网盘" }
+
+/** 连网盘名都没有时的最终兜底文字。 */
+internal fun providerFallback(providerName: String): String = providerName.trim().ifEmpty { "网盘" }
 
 /** 顶栏副标题：只在标题已经显示空间名时才需要区分网盘。 */
 fun topBarSubtitle(providerName: String, spaceName: String?): String =
