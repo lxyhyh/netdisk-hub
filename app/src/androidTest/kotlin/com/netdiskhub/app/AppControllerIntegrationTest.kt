@@ -56,11 +56,20 @@ class AppControllerIntegrationTest {
         throw AssertionError("等待超时：" + description + "，当前状态=" + controller.state())
     }
 
+    /**
+     * 登录并等到首屏目录落地。
+     *
+     * 登录成功与目录加载是两件事：onLoginSuccess 先把 loginInProgress 置 false、
+     * loggedIn 置 true，然后才提交 reload()，而 reload() 会把 entries 清空并把
+     * listLoading 置 true。只等 loginInProgress 会落到中间态（hasMore=false、
+     * entries 为空），断言 hasMore 就会随机失败。所以这里再等一次首屏。
+     */
     private fun login(controller: AppController) {
         controller.onAccountChanged(ALPHA_ACCOUNT)
         controller.onPasswordChanged(ALPHA_PASSWORD)
         controller.login()
         awaitUntil(controller, "登录完成") { !it.loginInProgress && (it.loggedIn || it.loginError != null) }
+        awaitUntil(controller, "首屏目录落地") { it.loginError != null || (!it.listLoading && it.entries.isNotEmpty()) }
     }
 
     @Test
@@ -106,7 +115,7 @@ class AppControllerIntegrationTest {
         val firstPageCount = state.entries.size
 
         controller.loadMore()
-        awaitUntil(controller, "第二页加载完成") { !it.loadingMore }
+        awaitUntil(controller, "第二页加载完成") { !it.loadingMore && it.entries.size > firstPageCount }
         state = controller.state()
         assertTrue(state.entries.size > firstPageCount)
     }
