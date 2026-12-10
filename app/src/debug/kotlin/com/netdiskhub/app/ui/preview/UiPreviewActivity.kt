@@ -30,7 +30,7 @@ class UiPreviewActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val case = PreviewCaseHolder.current
+        val case = intent?.getStringExtra(EXTRA_CASE) ?: PreviewCaseHolder.CASE_BROWSE
         setContent {
             NetdiskTheme {
                 Surface(
@@ -45,6 +45,11 @@ class UiPreviewActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    companion object {
+        /** 预览用例名，由仪器测试通过 Intent 传入；Activity 本身不对外导出。 */
+        const val EXTRA_CASE: String = "preview_case"
     }
 
     @Composable
@@ -130,10 +135,7 @@ class UiPreviewActivity : ComponentActivity() {
     }
 }
 
-/**
- * 预览用例名。用进程内单例而不是 Intent 额外参数：ActivityScenario 传 Intent 时
- * 对标志位的处理取决于版本，多一个参数就多一个不确定性来源。只存在于 debug 变体。
- */
+/** 预览用例名常量。只存在于 debug 变体。 */
 object PreviewCaseHolder {
     const val CASE_BROWSE: String = "browse"
     const val CASE_EMPTY: String = "empty"
@@ -141,7 +143,4 @@ object PreviewCaseHolder {
     const val CASE_ERROR: String = "error"
     const val CASE_SEARCH: String = "search"
     const val CASE_LOGIN: String = "login"
-
-    @Volatile
-    var current: String = CASE_BROWSE
 }

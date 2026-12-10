@@ -513,21 +513,21 @@ jobs:
           echo "connectedDebugAndroidTest exit code = $TEST_RC"
           exit "$TEST_RC"
 
-      # 仪器测试里由 UiScreenshotTest 渲染真实页面并截图，这里把 PNG 拉回来。
-      # 拉取永远执行（失败时也想要证据），合格性检查放在下一步，
-      # 免得截图缺失把真正的失败原因盖掉。
+      # 仪器测试里由 UiScreenshotTest 渲染真实页面并截图。
+      # 截图由测试自己导出到系统相册（/sdcard/Pictures/NetdiskHub）：
+      # connectedAndroidTest 结束后 Gradle 会卸载被测包，应用内部目录里的副本
+      # 会跟着消失，run-as 也就读不到（第 1 次跑就在这里拿到 44 字节的报错文本）。
+      # 相册里的副本不属于任何包，卸载后仍在，直接 adb pull。
+      # 拉取永远执行（失败时也想要证据），合格性检查放在下一步。
       - name: Pull UI screenshots from the emulator
         if: always()
         run: |
           set -euo pipefail
           ADB="$ANDROID_HOME/platform-tools/adb"
           mkdir -p app/build/ui-screenshots
-          # debug 包 debuggable，用 run-as + cat 直接读应用内部目录：
-          # 既不依赖外部存储权限，也不依赖设备上是否有 tar。
           for case in browse search empty loading error login; do
             target="app/build/ui-screenshots/$case.png"
-            "$ADB" exec-out run-as com.netdiskhub.app cat "files/ui-screenshots/$case.png" \
-              > "$target" 2>/dev/null || true
+            "$ADB" pull "/sdcard/Pictures/NetdiskHub/$case.png" "$target" >/dev/null 2>&1 || true
             size=$(wc -c < "$target" 2>/dev/null || echo 0)
             echo "$case.png -> $size bytes"
           done

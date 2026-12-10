@@ -29,7 +29,6 @@ class BrowseLabelsTest {
         )
 
     @Test
-    @DisplayName("有空间名时标题显示空间名")
     fun titlePrefersTheSpaceName() {
         assertEquals("我的坚果云", topBarTitle("坚果云", "我的坚果云"))
         // 标题被空间名占用时，副标题负责说明是哪个网盘。
@@ -37,7 +36,6 @@ class BrowseLabelsTest {
     }
 
     @Test
-    @DisplayName("没有空间名时标题退回网盘名，且不再重复副标题")
     fun titleFallsBackToTheProviderName() {
         assertEquals("坚果云", topBarTitle("坚果云", null))
         assertEquals("", topBarSubtitle("坚果云", null))
@@ -45,28 +43,24 @@ class BrowseLabelsTest {
     }
 
     @Test
-    @DisplayName("网盘名与空间名都为空时给出默认标题")
     fun emptyNamesProduceADefaultTitle() {
         assertEquals("网盘", topBarTitle("", null))
         assertEquals("网盘", topBarTitle("  ", ""))
     }
 
     @Test
-    @DisplayName("副标题只在标题被空间名占用时出现，避免重复表达")
     fun subtitleOnlyAppearsWhenTheTitleIsTheSpaceName() {
         assertEquals("坚果云", topBarSubtitle(" 坚果云 ", "工作空间"))
         assertEquals("", topBarSubtitle("坚果云", null))
     }
 
     @Test
-    @DisplayName("空间菜单把默认空间标出来")
     fun defaultSpaceIsMarkedInTheMenu() {
         assertEquals("我的坚果云（默认）", spaceMenuLabel(space("s1", "我的坚果云", true)))
         assertEquals("团队空间", spaceMenuLabel(space("s2", "团队空间")))
     }
 
     @Test
-    @DisplayName("排序按钮只在选中项上带方向箭头")
     fun onlyTheSelectedSortOptionCarriesADirection() {
         assertEquals("名称 \u2191", sortButtonLabel(SortOption.NAME, true, true))
         assertEquals("名称 \u2193", sortButtonLabel(SortOption.NAME, true, false))
@@ -75,34 +69,29 @@ class BrowseLabelsTest {
     }
 
     @Test
-    @DisplayName("方向后缀与升降序一一对应")
     fun directionSuffixMatchesAscending() {
         assertEquals(" \u2191", sortDirectionSuffix(true))
         assertEquals(" \u2193", sortDirectionSuffix(false))
     }
 
     @Test
-    @DisplayName("根目录不显示路径条，避免与顶栏标题重复")
     fun pathTrailIsHiddenAtTheRoot() {
         assertFalse(shouldShowTrail(false))
         assertTrue(shouldShowTrail(true))
     }
 
     @Test
-    @DisplayName("刷新按钮的无障碍描述随加载状态变化")
     fun refreshLabelReflectsProgress() {
         assertEquals("刷新", refreshActionLabel(false))
         assertEquals("正在刷新", refreshActionLabel(true))
     }
 
     @Test
-    @DisplayName("每种文件类型都有图标，包括文件夹")
     fun everyFileKindHasAnIcon() {
         assertEquals(FileKind.values().toSet(), supportedFileKinds())
     }
 
     @Test
-    @DisplayName("类型判定与图标映射对同一文件名给出一致结论")
     fun fileNameMapsToAKindThatHasAnIcon() {
         val kind = kindOf(entry("report.pdf").name, isDirectory = false)
         assertEquals(FileKind.PDF, kind)
