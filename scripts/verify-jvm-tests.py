@@ -18,7 +18,7 @@ import os
 import sys
 import xml.etree.ElementTree as ET
 
-MIN_TESTS = 141
+MIN_TESTS = 143
 
 RESULT_DIR = "app/build/test-results/testDebugUnitTest"
 HTML_DIR = "app/build/reports/tests/testDebugUnitTest"
@@ -35,6 +35,8 @@ REQUIRED_CASES = [
     "refreshLabelReflectsProgress",
     "everyFileKindHasAnIcon",
     "fileNameMapsToAKindThatHasAnIcon",
+    "trimmedSpaceNameTreatsBlankAsAbsent",
+    "providerFallbackNeverReturnsAnEmptyTitle",
     "simplifiedChineseMapsToZhCn",
     "traditionalChineseFallsBackToZhHk",
     "anyNonChineseLanguageMapsToEnglish",

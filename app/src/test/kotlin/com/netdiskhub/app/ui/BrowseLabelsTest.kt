@@ -3,6 +3,7 @@ package com.netdiskhub.app.ui
 import com.netdiskhub.app.ui.icons.supportedFileKinds
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -97,5 +98,18 @@ class BrowseLabelsTest {
         assertEquals(FileKind.PDF, kind)
         assertTrue(supportedFileKinds().contains(kind))
         assertEquals(FileKind.FOLDER, kindOf("documents", isDirectory = true))
+    }
+
+    @Test
+    fun trimmedSpaceNameTreatsBlankAsAbsent() {
+        assertNull(trimmedSpaceName(null))
+        assertNull(trimmedSpaceName("   "))
+        assertEquals("我的坚果云", trimmedSpaceName("  我的坚果云  "))
+    }
+
+    @Test
+    fun providerFallbackNeverReturnsAnEmptyTitle() {
+        assertEquals("坚果云", providerFallback(" 坚果云 "))
+        assertEquals("网盘", providerFallback("   "))
     }
 }
