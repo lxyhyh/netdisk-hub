@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 仅 debug 变体：给仪器测试提供一个可渲染固定状态的 Activity，release 不会打包。 -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name=".ui.preview.UiPreviewActivity"
+            android:exported="false"
+            android:theme="@style/Theme.NetdiskHub" />
+    </application>
+</manifest>

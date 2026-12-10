@@ -182,6 +182,9 @@ jobs:
             --include com.netdiskhub.app \
             --exclude com.netdiskhub.app.ProviderProbe \
             --exclude com.netdiskhub.app.ui.NetdiskHubAppKt \
+            --exclude com.netdiskhub.app.ui.BrowseScreenKt \
+            --exclude com.netdiskhub.app.ui.LoginScreenKt \
+            --exclude com.netdiskhub.app.ui.preview.UiPreviewActivity \
             --exclude com.netdiskhub.app.ui.verification.VerificationPanelKt \
             --exclude com.netdiskhub.app.ui.verification.TencentCaptchaView \
             --top 20 --json /tmp/quality/kotlin-crap.json | tee /tmp/quality/kotlin-crap.txt

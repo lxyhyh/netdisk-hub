@@ -1,0 +1,147 @@
+package com.netdiskhub.app.ui.preview
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import com.netdiskhub.app.ui.AppUiState
+import com.netdiskhub.app.ui.BrowseActions
+import com.netdiskhub.app.ui.BrowseScreen
+import com.netdiskhub.app.ui.BrowseTopBar
+import com.netdiskhub.app.ui.LoginActions
+import com.netdiskhub.app.ui.LoginScreen
+import com.netdiskhub.app.ui.RemoteEntry
+import com.netdiskhub.app.ui.SortOption
+import com.netdiskhub.app.ui.SpaceEntry
+import com.netdiskhub.app.ui.theme.NetdiskTheme
+
+/**
+ * 仅 debug 变体存在的预览壳：用固定状态渲染真实页面，供仪器测试截图。
+ *
+ * 为什么需要它：界面是否符合 Material 3 只能靠真实渲染判断，宿主机上的
+ * Compose 单测不会输出像素。这个 Activity 不参与 release 构建，也不含业务逻辑。
+ */
+class UiPreviewActivity : ComponentActivity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val case = PreviewCaseHolder.current
+        setContent {
+            NetdiskTheme {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background,
+                ) {
+                    if (case == PreviewCaseHolder.CASE_LOGIN) {
+                        LoginScreen(state = loginState(), actions = NoopLoginActions)
+                    } else {
+                        BrowsePreview(case)
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun BrowsePreview(case: String) {
+        val state = browseState(case)
+        Column(Modifier.fillMaxSize()) {
+            BrowseTopBar(state = state, actions = NoopBrowseActions)
+            BrowseScreen(
+                state = state,
+                actions = NoopBrowseActions,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+
+    private fun browseState(case: String): AppUiState {
+        val base = AppUiState(
+            loggedIn = true,
+            providerName = "坚果云",
+            spaces = listOf(
+                SpaceEntry(id = "space-default", name = "我的坚果云", isDefault = true),
+                SpaceEntry(id = "space-team", name = "团队空间", isDefault = false),
+            ),
+            currentSpaceId = "space-default",
+            trail = listOf("/"),
+        )
+        return when (case) {
+            PreviewCaseHolder.CASE_EMPTY -> base.copy(entries = emptyList())
+            PreviewCaseHolder.CASE_LOADING -> base.copy(entries = emptyList(), listLoading = true)
+            PreviewCaseHolder.CASE_ERROR -> base.copy(
+                entries = emptyList(),
+                listError = "网络请求失败，请检查网络后重试",
+            )
+            PreviewCaseHolder.CASE_SEARCH -> base.copy(query = "report")
+            else -> base.copy(entries = sampleEntries())
+        }
+    }
+
+    private fun loginState(): AppUiState = AppUiState(
+        account = "someone@example.test",
+        providerName = "坚果云",
+    )
+
+    private fun sampleEntries(): List<RemoteEntry> = listOf(
+        entry("documents", isDirectory = true, size = 0L),
+        entry("photos", isDirectory = true, size = 0L),
+        entry("report.pdf", isDirectory = false, size = 1_468_006L),
+        entry("notes.md", isDirectory = false, size = 2_048L),
+        entry("budget.xlsx", isDirectory = false, size = 88_123L),
+        entry("meeting.mp4", isDirectory = false, size = 24_117_248L),
+        entry("voice.mp3", isDirectory = false, size = 3_145_728L),
+        entry("bundle.zip", isDirectory = false, size = 5_242_880L),
+        entry("main.kt", isDirectory = false, size = 1_024L),
+    )
+
+    private fun entry(name: String, isDirectory: Boolean, size: Long): RemoteEntry =
+        RemoteEntry(
+            name = name,
+            path = "/" + name,
+            isDirectory = isDirectory,
+            sizeBytes = size,
+            modifiedMs = 1_773_000_000_000L,
+        )
+
+    /** 预览不做任何跳转，点下去只当没发生。 */
+    private object NoopBrowseActions : BrowseActions {
+        override fun back() = Unit
+        override fun refresh() = Unit
+        override fun logout() = Unit
+        override fun selectSpace(spaceId: String) = Unit
+        override fun queryChange(value: String) = Unit
+        override fun clearQuery() = Unit
+        override fun jumpTo(index: Int) = Unit
+        override fun sort(option: SortOption) = Unit
+        override fun open(entry: RemoteEntry) = Unit
+        override fun loadMore() = Unit
+    }
+
+    private object NoopLoginActions : LoginActions {
+        override fun account(value: String) = Unit
+        override fun password(value: String) = Unit
+        override fun submit() = Unit
+    }
+}
+
+/**
+ * 预览用例名。用进程内单例而不是 Intent 额外参数：ActivityScenario 传 Intent 时
+ * 对标志位的处理取决于版本，多一个参数就多一个不确定性来源。只存在于 debug 变体。
+ */
+object PreviewCaseHolder {
+    const val CASE_BROWSE: String = "browse"
+    const val CASE_EMPTY: String = "empty"
+    const val CASE_LOADING: String = "loading"
+    const val CASE_ERROR: String = "error"
+    const val CASE_SEARCH: String = "search"
+    const val CASE_LOGIN: String = "login"
+
+    @Volatile
+    var current: String = CASE_BROWSE
+}

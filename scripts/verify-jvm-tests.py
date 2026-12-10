@@ -18,12 +18,23 @@ import os
 import sys
 import xml.etree.ElementTree as ET
 
-MIN_TESTS = 130
+MIN_TESTS = 141
 
 RESULT_DIR = "app/build/test-results/testDebugUnitTest"
 HTML_DIR = "app/build/reports/tests/testDebugUnitTest"
 
 REQUIRED_CASES = [
+    "titlePrefersTheSpaceName",
+    "titleFallsBackToTheProviderName",
+    "emptyNamesProduceADefaultTitle",
+    "subtitleOnlyAppearsWhenTheTitleIsTheSpaceName",
+    "defaultSpaceIsMarkedInTheMenu",
+    "onlyTheSelectedSortOptionCarriesADirection",
+    "directionSuffixMatchesAscending",
+    "pathTrailIsHiddenAtTheRoot",
+    "refreshLabelReflectsProgress",
+    "everyFileKindHasAnIcon",
+    "fileNameMapsToAKindThatHasAnIcon",
     "simplifiedChineseMapsToZhCn",
     "traditionalChineseFallsBackToZhHk",
     "anyNonChineseLanguageMapsToEnglish",

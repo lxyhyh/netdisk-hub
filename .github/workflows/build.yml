@@ -513,6 +513,42 @@ jobs:
           echo "connectedDebugAndroidTest exit code = $TEST_RC"
           exit "$TEST_RC"
 
+      # 仪器测试里由 UiScreenshotTest 渲染真实页面并截图，这里把 PNG 拉回来。
+      # 拉取永远执行（失败时也想要证据），合格性检查放在下一步，
+      # 免得截图缺失把真正的失败原因盖掉。
+      - name: Pull UI screenshots from the emulator
+        if: always()
+        run: |
+          set -euo pipefail
+          ADB="$ANDROID_HOME/platform-tools/adb"
+          mkdir -p app/build/ui-screenshots
+          # debug 包 debuggable，用 run-as + cat 直接读应用内部目录：
+          # 既不依赖外部存储权限，也不依赖设备上是否有 tar。
+          for case in browse search empty loading error login; do
+            target="app/build/ui-screenshots/$case.png"
+            "$ADB" exec-out run-as com.netdiskhub.app cat "files/ui-screenshots/$case.png" \
+              > "$target" 2>/dev/null || true
+            size=$(wc -c < "$target" 2>/dev/null || echo 0)
+            echo "$case.png -> $size bytes"
+          done
+          python3 scripts/describe_pngs.py app/build/ui-screenshots || true
+
+      # 只有仪器测试成功时才要求截图齐全：测试挂了就没有截图，这是预期而不是新问题。
+      - name: Verify UI screenshots were captured
+        if: success()
+        run: |
+          set -euo pipefail
+          ok=0
+          for case in browse search empty loading error login; do
+            target="app/build/ui-screenshots/$case.png"
+            if [ -s "$target" ] && [ "$(wc -c < "$target")" -gt 1000 ]; then
+              ok=$((ok + 1))
+            else
+              echo "::error::缺少有效截图 $case.png"
+              exit 1
+            fi
+          done
+          echo "verified $ok screenshot(s)"
       # 无论模拟器那一步成功还是失败，都把 /tmp/emu 下的日志收集起来上传，
       # 否则失败时又只能靠猜（第 1–7 次跑的共同教训）。
       - name: Collect emulator diagnostics
@@ -536,6 +572,7 @@ jobs:
             app/build/reports/androidTests/**
             app/build/outputs/androidTest-results/**
             app/build/emulator-artifacts/**
+            app/build/ui-screenshots/**
           if-no-files-found: warn
 
       - name: Upload APK
