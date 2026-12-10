@@ -77,8 +77,9 @@ class UiScreenshotTest {
         val resolver = context.contentResolver
         val uri: Uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
             ?: throw AssertionError("无法在相册里创建 " + case + ".png")
-        resolver.openOutputStream(uri).use { stream ->
-            assertTrue("相册副本写入失败", stream != null)
+        val out = resolver.openOutputStream(uri)
+            ?: throw AssertionError("无法写入相册副本 " + case + ".png")
+        out.use { stream ->
             assertTrue("相册副本压缩失败", bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream))
         }
         values.clear()
