@@ -90,13 +90,7 @@ class UiScreenshotTest {
     private companion object {
         const val GALLERY_DIR = "Pictures/NetdiskHub"
 
-        val CASES = listOf(
-            PreviewCaseHolder.CASE_BROWSE,
-            PreviewCaseHolder.CASE_SEARCH,
-            PreviewCaseHolder.CASE_EMPTY,
-            PreviewCaseHolder.CASE_LOADING,
-            PreviewCaseHolder.CASE_ERROR,
-            PreviewCaseHolder.CASE_LOGIN,
-        )
+        /** 用例清单只有一个来源：PreviewCaseHolder.ALL，避免测试与 workflow 各写一份。 */
+        val CASES = PreviewCaseHolder.ALL
     }
 }

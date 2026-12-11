@@ -122,21 +122,29 @@ class FilePresentationTest {
     }
 
     @Test
-    fun busyEntryShowsDownloading() {
-        assertEquals("下载中…", subtitleOf(file("a.pdf"), true))
+    fun busyEntryShowsDownloadingState() {
+        assertEquals("下载中…", metaLine(file("a.pdf"), true))
     }
 
     @Test
-    fun directorySubtitleIsJustTheTime() {
-        assertEquals("", subtitleOf(dir("docs"), false))
-        assertEquals(formatModified(1_700_000_000_000L), subtitleOf(dir("docs", 1_700_000_000_000L), false))
+    fun metaLineIsTheModifiedTimeOnly() {
+        // 辅助行只放时间：大小已经单独占在行尾，两处都写会让 320dp 屏更挤。
+        assertEquals("", metaLine(dir("docs"), false))
+        assertEquals(formatModified(1_700_000_000_000L), metaLine(dir("docs", 1_700_000_000_000L), false))
+        assertEquals(formatModified(1_700_000_000_000L), metaLine(file("a.pdf", 2048L, 1_700_000_000_000L), false))
     }
 
     @Test
-    fun fileSubtitleJoinsSizeAndTime() {
-        assertEquals(formatByteSize(2048L), subtitleOf(file("a.pdf", 2048L), false))
-        val both = subtitleOf(file("a.pdf", 2048L, 1_700_000_000_000L), false)
-        assertEquals(formatByteSize(2048L) + " · " + formatModified(1_700_000_000_000L), both)
+    fun missingModifiedTimeLeavesTheAuxiliaryLineEmpty() {
+        // 取不到时间就整行省略，不补「未知」「--」这类占位。
+        assertEquals("", metaLine(file("a.pdf", 2048L, null), false))
+        assertEquals("", metaLine(file("a.pdf", 2048L, 0L), false))
+    }
+
+    @Test
+    fun sizeLabelOnlyAppliesToFiles() {
+        assertEquals("", sizeLabel(dir("docs")))
+        assertEquals(formatByteSize(2048L), sizeLabel(file("a.pdf", 2048L)))
     }
 
     @Test
@@ -169,7 +177,14 @@ class FilePresentationTest {
     @Test
     fun countLabelShowsMatchesWhileSearching() {
         assertEquals("共 5 项", countLabel(5, 5, false))
-        assertEquals("匹配 2 项 / 共 5 项", countLabel(5, 2, true))
+        assertEquals("匹配 2 项", countLabel(5, 2, true))
+    }
+
+    @Test
+    fun emptyDirectoryHasNoCountLabel() {
+        // 空目录已经有空态文案，再挂一行「共 0 项」只是噪音。
+        assertEquals("", countLabel(0, 0, false))
+        assertEquals("匹配 0 项", countLabel(0, 0, true))
     }
 
     @Test

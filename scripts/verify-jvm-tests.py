@@ -18,25 +18,34 @@ import os
 import sys
 import xml.etree.ElementTree as ET
 
-MIN_TESTS = 143
+MIN_TESTS = 152
 
 RESULT_DIR = "app/build/test-results/testDebugUnitTest"
 HTML_DIR = "app/build/reports/tests/testDebugUnitTest"
 
 REQUIRED_CASES = [
-    "titlePrefersTheSpaceName",
+    "rootTitleUsesTheSpaceName",
     "titleFallsBackToTheProviderName",
     "emptyNamesProduceADefaultTitle",
-    "subtitleOnlyAppearsWhenTheTitleIsTheSpaceName",
+    "subdirectoryTitleUsesTheDirectoryName",
     "defaultSpaceIsMarkedInTheMenu",
     "onlyTheSelectedSortOptionCarriesADirection",
     "directionSuffixMatchesAscending",
-    "pathTrailIsHiddenAtTheRoot",
+    "subdirectoryLocationListsAncestors",
     "refreshLabelReflectsProgress",
     "everyFileKindHasAnIcon",
     "fileNameMapsToAKindThatHasAnIcon",
     "trimmedSpaceNameTreatsBlankAsAbsent",
     "providerFallbackNeverReturnsAnEmptyTitle",
+    "rootLocationShowsTheProviderNameOnce",
+    "onlyOneSpaceMeansNoSpaceSelector",
+    "unknownCurrentSpaceFallsBackToTheFirstOne",
+    "everySortOptionHasAMenuLabel",
+    "logoutIsConfirmedBeforeItHappens",
+    "searchLabelsAreDistinct",
+    "loadMoreLabelReflectsProgress",
+    "missingModifiedTimeLeavesTheAuxiliaryLineEmpty",
+    "emptyDirectoryHasNoCountLabel",
     "simplifiedChineseMapsToZhCn",
     "traditionalChineseFallsBackToZhHk",
     "anyNonChineseLanguageMapsToEnglish",
@@ -128,9 +137,9 @@ REQUIRED_CASES = [
     "missingModifiedTimeSortsFirst",
     "missingModifiedTimeFormatsToEmpty",
     "presentModifiedTimeFormatsToMinutes",
-    "busyEntryShowsDownloading",
-    "directorySubtitleIsJustTheTime",
-    "fileSubtitleJoinsSizeAndTime",
+    "busyEntryShowsDownloadingState",
+    "metaLineIsTheModifiedTimeOnly",
+    "sizeLabelOnlyAppliesToFiles",
     "rootBreadcrumbIsAllFiles",
     "breadcrumbUsesTheLastSegment",
     "breadcrumbWithoutSlashKeepsTheWholePath",

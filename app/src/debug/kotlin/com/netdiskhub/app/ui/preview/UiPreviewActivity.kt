@@ -18,6 +18,7 @@ import com.netdiskhub.app.ui.LoginScreen
 import com.netdiskhub.app.ui.RemoteEntry
 import com.netdiskhub.app.ui.SortOption
 import com.netdiskhub.app.ui.SpaceEntry
+import com.netdiskhub.app.ui.TopBarPreview
 import com.netdiskhub.app.ui.theme.NetdiskTheme
 
 /**
@@ -32,12 +33,12 @@ class UiPreviewActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val case = intent?.getStringExtra(EXTRA_CASE) ?: PreviewCaseHolder.CASE_BROWSE
         setContent {
-            NetdiskTheme {
+            NetdiskTheme(darkTheme = PreviewCaseHolder.isDark(case)) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,
                 ) {
-                    if (case == PreviewCaseHolder.CASE_LOGIN) {
+                    if (PreviewCaseHolder.isLogin(case)) {
                         LoginScreen(state = loginState(), actions = NoopLoginActions)
                     } else {
                         BrowsePreview(case)
@@ -56,7 +57,11 @@ class UiPreviewActivity : ComponentActivity() {
     private fun BrowsePreview(case: String) {
         val state = browseState(case)
         Column(Modifier.fillMaxSize()) {
-            BrowseTopBar(state = state, actions = NoopBrowseActions)
+            BrowseTopBar(
+                state = state,
+                actions = NoopBrowseActions,
+                preview = PreviewCaseHolder.topBarPreview(case),
+            )
             BrowseScreen(
                 state = state,
                 actions = NoopBrowseActions,
@@ -83,7 +88,11 @@ class UiPreviewActivity : ComponentActivity() {
                 entries = emptyList(),
                 listError = "网络请求失败，请检查网络后重试",
             )
-            PreviewCaseHolder.CASE_SEARCH -> base.copy(query = "report")
+            PreviewCaseHolder.CASE_SEARCH -> base.copy(query = "report", entries = sampleEntries())
+            PreviewCaseHolder.CASE_SUBDIRECTORY -> base.copy(
+                trail = listOf("/", "/documents"),
+                entries = subdirectoryEntries(),
+            )
             else -> base.copy(entries = sampleEntries())
         }
     }
@@ -105,14 +114,30 @@ class UiPreviewActivity : ComponentActivity() {
         entry("main.kt", isDirectory = false, size = 1_024L),
     )
 
+    /** 子目录样本：包含一个没有修改时间的条目，用来确认辅助行会整行省略而不是留占位。 */
+    private fun subdirectoryEntries(): List<RemoteEntry> = listOf(
+        remote("/documents/2026", true, 0L, 1_773_000_000_000L),
+        remote("/documents/合同扫描件.pdf", false, 2_621_440L, 1_772_900_000_000L),
+        remote("/documents/会议记录.docx", false, 45_056L, null),
+        remote("/documents/项目预算-2026年度最终修订版.xlsx", false, 188_743L, 1_772_800_000_000L),
+        remote("/documents/README", false, 512L, 1_772_700_000_000L),
+    )
+
     private fun entry(name: String, isDirectory: Boolean, size: Long): RemoteEntry =
-        RemoteEntry(
-            name = name,
-            path = "/" + name,
-            isDirectory = isDirectory,
-            sizeBytes = size,
-            modifiedMs = 1_773_000_000_000L,
-        )
+        remote("/" + name, isDirectory, size, 1_773_000_000_000L)
+
+    private fun remote(
+        path: String,
+        isDirectory: Boolean,
+        size: Long,
+        modifiedMs: Long?,
+    ): RemoteEntry = RemoteEntry(
+        name = path.trimEnd('/').substringAfterLast('/'),
+        path = path,
+        isDirectory = isDirectory,
+        sizeBytes = size,
+        modifiedMs = modifiedMs,
+    )
 
     /** 预览不做任何跳转，点下去只当没发生。 */
     private object NoopBrowseActions : BrowseActions {
@@ -138,9 +163,42 @@ class UiPreviewActivity : ComponentActivity() {
 /** 预览用例名常量。只存在于 debug 变体。 */
 object PreviewCaseHolder {
     const val CASE_BROWSE: String = "browse"
+    const val CASE_SUBDIRECTORY: String = "subdirectory"
     const val CASE_EMPTY: String = "empty"
     const val CASE_LOADING: String = "loading"
     const val CASE_ERROR: String = "error"
     const val CASE_SEARCH: String = "search"
+    const val CASE_LOCATION_MENU: String = "location_menu"
+    const val CASE_OVERFLOW_MENU: String = "overflow_menu"
+    const val CASE_LOGOUT_CONFIRM: String = "logout_confirm"
+    const val CASE_DARK: String = "dark"
     const val CASE_LOGIN: String = "login"
+
+    /** 截图用例的固定顺序：新增用例必须同时改这里与 build.yml 的两处清单。 */
+    val ALL: List<String> = listOf(
+        CASE_BROWSE,
+        CASE_SUBDIRECTORY,
+        CASE_SEARCH,
+        CASE_LOCATION_MENU,
+        CASE_OVERFLOW_MENU,
+        CASE_LOGOUT_CONFIRM,
+        CASE_DARK,
+        CASE_EMPTY,
+        CASE_LOADING,
+        CASE_ERROR,
+        CASE_LOGIN,
+    )
+
+    fun isLogin(case: String): Boolean = case == CASE_LOGIN
+
+    /** 深色用例显式切换主题，其余跟随系统（仪器测试环境是浅色）。 */
+    fun isDark(case: String): Boolean = case == CASE_DARK
+
+    fun topBarPreview(case: String): TopBarPreview = when (case) {
+        CASE_SEARCH -> TopBarPreview.SEARCH
+        CASE_LOCATION_MENU -> TopBarPreview.LOCATION_MENU
+        CASE_OVERFLOW_MENU -> TopBarPreview.OVERFLOW_MENU
+        CASE_LOGOUT_CONFIRM -> TopBarPreview.LOGOUT_CONFIRM
+        else -> TopBarPreview.NONE
+    }
 }

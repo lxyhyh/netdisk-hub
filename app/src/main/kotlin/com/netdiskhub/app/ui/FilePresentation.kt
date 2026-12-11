@@ -165,23 +165,21 @@ fun formatModified(ms: Long?): String {
 }
 
 /**
- * 目录行右侧的次要信息：目录只显示修改时间，文件显示「大小 · 时间」。
- * 时间缺失时只显示大小，不补占位符。
+ * 条目第二行：下载中显示状态，其余情况只显示修改时间。
+ * 时间取不到时返回空串，界面据此隐藏这一行，不补占位符。
  */
-fun subtitleOf(entry: RemoteEntry, busy: Boolean): String {
+fun metaLine(entry: RemoteEntry, busy: Boolean): String {
     if (busy) {
         return "下载中…"
     }
-    val time = formatModified(entry.modifiedMs)
-    if (entry.isDirectory) {
-        return time
-    }
-    val size = formatByteSize(entry.sizeBytes)
-    if (time.isEmpty()) {
-        return size
-    }
-    return size + " · " + time
+    return formatModified(entry.modifiedMs)
 }
+
+/**
+ * 条目右侧的大小。目录没有大小概念，返回空串让右侧留白，
+ * 这样目录与文件的行宽与对齐仍然一致。
+ */
+fun sizeLabel(entry: RemoteEntry): String = if (entry.isDirectory) "" else formatByteSize(entry.sizeBytes)
 
 /**
  * 面包屑的分段名。根目录固定显示「全部文件」，其余取路径最后一段。
@@ -208,10 +206,16 @@ fun emptyMessage(query: String): String {
     }
 }
 
-/** 列表上方的条目计数；搜索时同时给出匹配数与总数，避免误以为目录被清空。 */
+/**
+ * 列表上方的条目计数。搜索时给出匹配数，其余情况给出目录条目数。
+ * 目录为空时不显示计数：空态本身已经把话说清楚了，再挂一行「共 0 项」只是噪音。
+ */
 fun countLabel(total: Int, visible: Int, searching: Boolean): String {
     if (searching) {
-        return "匹配 " + visible + " 项 / 共 " + total + " 项"
+        return "匹配 " + visible + " 项"
+    }
+    if (total == 0) {
+        return ""
     }
     return "共 " + total + " 项"
 }

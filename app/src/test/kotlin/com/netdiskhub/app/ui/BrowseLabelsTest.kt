@@ -9,9 +9,9 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 
 /**
- * 浏览页纯文本规则与图标映射的宿主机断言。
+ * 浏览页纯文本规则的宿主机断言。
  *
- * 这些规则决定顶栏显示什么、排序按钮写什么、什么时候显示路径条，
+ * 这些规则决定顶栏两行写什么、位置菜单怎么分组、溢出菜单每项叫什么，
  * 属于「不看截图也能判断对错」的部分，所以在 JVM 上直接测。
  */
 @DisplayName("浏览页文本规则")
@@ -20,39 +20,58 @@ class BrowseLabelsTest {
     private fun space(id: String, name: String, isDefault: Boolean = false) =
         SpaceEntry(id = id, name = name, isDefault = isDefault)
 
-    private fun entry(name: String, isDirectory: Boolean = false) =
-        RemoteEntry(
-            name = name,
-            path = "/" + name,
-            isDirectory = isDirectory,
-            sizeBytes = 1024L,
-            modifiedMs = null,
-        )
+    private val spaces = listOf(
+        space("s1", "我的坚果云", isDefault = true),
+        space("s2", "团队空间"),
+    )
 
     @Test
-    fun titlePrefersTheSpaceName() {
-        assertEquals("我的坚果云", topBarTitle("坚果云", "我的坚果云"))
-        // 标题被空间名占用时，副标题负责说明是哪个网盘。
-        assertEquals("坚果云", topBarSubtitle("坚果云", "我的坚果云"))
+    fun rootTitleUsesTheSpaceName() {
+        assertEquals("我的坚果云", browserTitle("坚果云", "我的坚果云", listOf("/")))
+    }
+
+    @Test
+    fun subdirectoryTitleUsesTheDirectoryName() {
+        // 进入子目录后主行改成目录名，空间名退到副行，位置只在这一条顶栏表达。
+        assertEquals("documents", browserTitle("坚果云", "我的坚果云", listOf("/", "/documents")))
+        assertEquals("archive", browserTitle("坚果云", null, listOf("/", "/documents", "/documents/archive")))
     }
 
     @Test
     fun titleFallsBackToTheProviderName() {
-        assertEquals("坚果云", topBarTitle("坚果云", null))
-        assertEquals("", topBarSubtitle("坚果云", null))
-        assertEquals("坚果云", topBarTitle("坚果云", "   "))
+        assertEquals("坚果云", browserTitle("坚果云", null, listOf("/")))
+        assertEquals("坚果云", browserTitle("坚果云", "   ", listOf("/")))
     }
 
     @Test
     fun emptyNamesProduceADefaultTitle() {
-        assertEquals("网盘", topBarTitle("", null))
-        assertEquals("网盘", topBarTitle("  ", ""))
+        assertEquals("网盘", browserTitle("", null, listOf("/")))
+        assertEquals("网盘", browserTitle("  ", "", listOf("/")))
     }
 
     @Test
-    fun subtitleOnlyAppearsWhenTheTitleIsTheSpaceName() {
-        assertEquals("坚果云", topBarSubtitle(" 坚果云 ", "工作空间"))
-        assertEquals("", topBarSubtitle("坚果云", null))
+    fun rootLocationShowsTheProviderNameOnce() {
+        // 主行是空间名时副行补网盘名；主行已经就是网盘名时不重复。
+        assertEquals("坚果云", browserLocation("坚果云", "我的坚果云", listOf("/")))
+        assertEquals("", browserLocation("坚果云", null, listOf("/")))
+    }
+
+    @Test
+    fun subdirectoryLocationListsAncestors() {
+        assertEquals("坚果云 / 全部文件", browserLocation("坚果云", "我的坚果云", listOf("/", "/documents")))
+        assertEquals("坚果云 / 全部文件 / documents", browserLocation("坚果云", null, listOf("/", "/documents", "/documents/archive")))
+    }
+
+    @Test
+    fun onlyOneSpaceMeansNoSpaceSelector() {
+        assertNull(currentSpaceName(listOf(spaces.first()), "s1"))
+        assertEquals("我的坚果云", currentSpaceName(spaces, "s1"))
+    }
+
+    @Test
+    fun unknownCurrentSpaceFallsBackToTheFirstOne() {
+        assertEquals("我的坚果云", currentSpaceName(spaces, "missing"))
+        assertEquals("我的坚果云", currentSpaceName(spaces, null))
     }
 
     @Test
@@ -63,10 +82,10 @@ class BrowseLabelsTest {
 
     @Test
     fun onlyTheSelectedSortOptionCarriesADirection() {
-        assertEquals("名称 \u2191", sortButtonLabel(SortOption.NAME, true, true))
-        assertEquals("名称 \u2193", sortButtonLabel(SortOption.NAME, true, false))
-        assertEquals("大小", sortButtonLabel(SortOption.SIZE, false, true))
-        assertEquals("时间", sortButtonLabel(SortOption.MODIFIED, false, false))
+        assertEquals("按名称排序 \u2191", sortMenuItemLabel(SortOption.NAME, true, true))
+        assertEquals("按名称排序 \u2193", sortMenuItemLabel(SortOption.NAME, true, false))
+        assertEquals("按大小排序", sortMenuItemLabel(SortOption.SIZE, false, true))
+        assertEquals("按时间排序", sortMenuItemLabel(SortOption.MODIFIED, false, false))
     }
 
     @Test
@@ -76,9 +95,25 @@ class BrowseLabelsTest {
     }
 
     @Test
-    fun pathTrailIsHiddenAtTheRoot() {
-        assertFalse(shouldShowTrail(false))
-        assertTrue(shouldShowTrail(true))
+    fun everySortOptionHasAMenuLabel() {
+        SortOption.values().forEach { option ->
+            assertTrue(sortMenuItemLabel(option, false, true).startsWith("按"))
+        }
+    }
+
+    @Test
+    fun logoutIsConfirmedBeforeItHappens() {
+        assertEquals("退出登录", logoutMenuItem())
+        assertEquals("退出登录？", confirmLogoutTitle())
+        assertTrue(confirmLogoutMessage().isNotEmpty())
+    }
+
+    @Test
+    fun searchLabelsAreDistinct() {
+        assertEquals("搜索当前目录", searchHint())
+        assertEquals("搜索文件", searchActionLabel())
+        assertEquals("退出搜索", closeSearchLabel())
+        assertEquals("更多操作", moreActionsLabel())
     }
 
     @Test
@@ -88,13 +123,19 @@ class BrowseLabelsTest {
     }
 
     @Test
+    fun loadMoreLabelReflectsProgress() {
+        assertEquals("加载更多", loadMoreLabel(false))
+        assertEquals("正在加载更多", loadMoreLabel(true))
+    }
+
+    @Test
     fun everyFileKindHasAnIcon() {
         assertEquals(FileKind.values().toSet(), supportedFileKinds())
     }
 
     @Test
     fun fileNameMapsToAKindThatHasAnIcon() {
-        val kind = kindOf(entry("report.pdf").name, isDirectory = false)
+        val kind = kindOf("report.pdf", isDirectory = false)
         assertEquals(FileKind.PDF, kind)
         assertTrue(supportedFileKinds().contains(kind))
         assertEquals(FileKind.FOLDER, kindOf("documents", isDirectory = true))

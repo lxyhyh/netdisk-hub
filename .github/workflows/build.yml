@@ -35,6 +35,14 @@ jobs:
     # 不依赖 ubuntu-latest 的操作系统迁移状态（与 rust.yml 保持一致）
     runs-on: ubuntu-24.04
 
+    env:
+      # UI 截图用例清单：唯一来源。改这里要同时改
+      # app/src/debug/.../UiPreviewActivity.kt 的 PreviewCaseHolder.ALL，
+      # 两者不一致会让截图校验步骤失败（下一步的脚本会对比）。
+      UI_SCREENSHOT_CASES: >-
+        browse subdirectory search location_menu overflow_menu logout_confirm
+        dark empty loading error login
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -519,13 +527,19 @@ jobs:
       # 会跟着消失，run-as 也就读不到（第 1 次跑就在这里拿到 44 字节的报错文本）。
       # 相册里的副本不属于任何包，卸载后仍在，直接 adb pull。
       # 拉取永远执行（失败时也想要证据），合格性检查放在下一步。
+      # 截图清单有两份（workflow 的 env 与 PreviewCaseHolder.ALL），先确认一致，
+      # 否则后面只会报「缺少有效截图 X」，看不出是清单漏写。
+      - name: Verify UI screenshot case lists agree
+        run: python3 scripts/verify-ui-cases.py
+
       - name: Pull UI screenshots from the emulator
         if: always()
         run: |
           set -euo pipefail
           ADB="$ANDROID_HOME/platform-tools/adb"
           mkdir -p app/build/ui-screenshots
-          for case in browse search empty loading error login; do
+          # 用例清单来自 job 级 env（与 PreviewCaseHolder.ALL 的一致性由下一步的脚本校验）。
+          for case in $UI_SCREENSHOT_CASES; do
             target="app/build/ui-screenshots/$case.png"
             "$ADB" pull "/sdcard/Pictures/NetdiskHub/$case.png" "$target" >/dev/null 2>&1 || true
             size=$(wc -c < "$target" 2>/dev/null || echo 0)
@@ -539,7 +553,7 @@ jobs:
         run: |
           set -euo pipefail
           ok=0
-          for case in browse search empty loading error login; do
+          for case in $UI_SCREENSHOT_CASES; do
             target="app/build/ui-screenshots/$case.png"
             if [ -s "$target" ] && [ "$(wc -c < "$target")" -gt 1000 ]; then
               ok=$((ok + 1))

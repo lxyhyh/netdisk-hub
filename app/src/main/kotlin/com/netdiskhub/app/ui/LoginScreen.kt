@@ -2,6 +2,7 @@ package com.netdiskhub.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,11 +22,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.res.painterResource
 import com.netdiskhub.app.R
 
 /** 登录页对外暴露的用户意图。 */
@@ -36,7 +36,8 @@ interface LoginActions {
 }
 
 /**
- * 登录页：单个信息块居中排布，封面图标 + 标题 + 两个输入框 + 主按钮。
+ * 登录页：与浏览页共用同一套栅格（左边距 16dp、左对齐、单列），
+ * 只是把「一个居中的封面块」换成一行的网盘名，避免两页像两个 App。
  *
  * 不显示任何网盘专有字段，也没有「记住密码」「自动登录」这类入口 ——
  * 那些能力在业务层并不存在，放上来就是假控件。
@@ -51,20 +52,29 @@ fun LoginScreen(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 48.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+            .padding(horizontal = 16.dp, vertical = 24.dp),
+        horizontalAlignment = Alignment.Start,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        LoginEmblem()
-        Text(
-            text = "坚果云",
-            style = MaterialTheme.typography.headlineSmall,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_folder),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(28.dp),
+            )
+            Text(
+                text = "坚果云",
+                style = MaterialTheme.typography.headlineSmall,
+            )
+        }
         Text(
             text = "用坚果云账号登录，登录后可以浏览目录并下载文件。",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
@@ -134,29 +144,6 @@ fun LoginScreen(
                     modifier = Modifier.padding(16.dp),
                 )
             }
-        }
-    }
-}
-
-/** 登录页顶部的图形标识，用与文件夹图标同一套手绘矢量，不引入图片资源。 */
-@Composable
-private fun LoginEmblem() {
-    Surface(
-        modifier = Modifier.size(72.dp),
-        shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.primaryContainer,
-    ) {
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_folder),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.size(32.dp),
-            )
         }
     }
 }
