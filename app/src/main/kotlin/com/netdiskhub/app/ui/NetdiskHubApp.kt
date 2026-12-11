@@ -76,9 +76,11 @@ fun NetdiskHubApp(viewModel: AppViewModel, onRequestSave: (RemoteEntry) -> Unit)
                         modifier = Modifier.weight(1f),
                     )
                     else -> Column(Modifier.weight(1f)) {
-                        if (state.restoreError != null) {
+                        // state 是 delegate 属性，直接判空无法智能转换，先取到局部常量。
+                        val restoreError = state.restoreError
+                        if (restoreError != null) {
                             RestoreErrorBanner(
-                                message = state.restoreError,
+                                message = restoreError,
                                 onRetry = viewModel::retryRestore,
                                 onDismiss = viewModel::dismissRestoreError,
                             )

@@ -57,3 +57,25 @@
     - 只实现正常登录分支、不处理官方已有的验证流程；
     - 把静态复刻成功说成服务端已接受。
     审计未完成的 Provider，状态只能是“待审计”，不得标为环境复刻完成。
+14. 会话持久化（2026-12-11 起，见 docs/ADR/ADR-007-session-persistence.md）：
+    允许把「可重建会话的凭据」加密保存，冷启动时恢复，避免每次重开都重新登录。
+    边界，缺一条即不得实现：
+    - 只保存 Rust 导出的**不透明字节**；不得保存明文密码、验证码、ticket/randstr；
+    - 不得持久化 SessionHandle，不得把 token 交给 Compose / AppUiState / 日志；
+    - 必须用 Android Keystore + AES-GCM（认证标签是唯一完整性边界，CRC 不能代替），
+      并把密文绑定到 Provider（AAD = providerId）；
+    - 只有 AuthFailed / InvalidSession 才因服务端结论清除本地会话；
+      Network / RateLimited / InvalidArgument / NotFound / Internal 必须保留并提供重试；
+    - 解密或标签校验失败按「本地不可恢复」处理，删除坏文件，不得把损坏数据交给 Rust；
+    - 恢复只在启动时尝试一次，成功走正常首屏目录加载；不得周期刷新、后台自动重登、无限重试；
+    - 恢复与退出必须有竞态保护：退出后迟到的恢复结果必须被丢弃并关闭会话；
+    - 保存失败必须如实提示用户「下次还要重新登录」，不得假装持久化成功。
+
+15. 门禁与覆盖率口径：CRAP 阈值 6，Rust 与 Kotlin 都适用。
+    只允许排除「纯框架壳、宿主机无可执行路径」的文件（@Composable 组件、
+    依赖 Android 框架无法实例化的类、debug 预览源集），并且必须在
+    .github/workflows/quality-gate.yml 里写明排除理由。
+    禁止为了让数字变绿而：
+    - 把含可测逻辑的文件整体排除（应把逻辑搬到可测文件再排除壳）；
+    - 拆出没有实际语义的空函数；
+    - 删掉真实断言或降低阈值。
