@@ -123,6 +123,46 @@ Provider 专有的构造公式不得跨网盘复用。坚果云的 `NutstoreApp-
 
 审计准入见 `AGENTS.md` 第 13 条与 `docs/evidence/provider-client-environment-template.md`。
 
+
+### 4.2 会话生命周期与会话持久化（ADR-007）
+
+会话是**不透明句柄**，不是凭据。内存里三层各持一份索引，跨语言的唯一标识是句柄 id：
+
+| 层 | 持有者 | 内容 |
+|---|---|---|
+| Android UI | `AppController.session: SessionHandle?` | `handleId`（形如 `kh-3`）+ `providerId` |
+| Kotlin UseCase | `ProviderUseCases.sessions: LinkedHashMap<String, SessionEntry>` | 句柄 id → (providerId, `NetdiskClient`, UniFFI `Session`) |
+| Rust Adapter | `NutstoreBackend.sessions: BTreeMap<String, SessionState>` | 会话 id → (`NutstoreCredentials`, `UserInfo`, 当前空间) |
+
+`SessionHandle` 只是本地索引，**不是 token**，因此不能靠它恢复；真正的可恢复凭据只存在于 Rust 内部。
+
+持久化链路（ADR-007）：
+
+```text
+登录成功
+  └─ AppController.formatSession(handle)
+       └─ gateway.resumeBlob(handle)               // Kotlin 只拿到不透明 ByteArray
+            └─ NetdiskClient.resumeBlob(session)
+                 └─ ProviderBackend::export_session_secret  // Rust 内部序列化
+       └─ sessionStore.save(providerId, blob)      // Keystore AES-GCM，AAD = providerId
+
+冷启动
+  └─ AppViewModel.init → controller.restoreNow()
+       └─ sessionStore.exists(providerId)          // 同步块内只判文件存在，不解密
+       └─ submit { performRestore(...) }           // 解密与恢复都在后台线程
+            └─ gateway.restoreSession(providerId, secret)
+                 └─ NetdiskClient.restoreSession(secret)
+                      └─ ProviderBackend::restore_session  // 只发 getUserInfoV3
+```
+
+三条边界：
+
+1. **Kotlin 全程见不到 token**，只经手不透明字节；字节在 save 后立即 fill(0)。
+2. **恢复只发一次 getUserInfoV3**，不重发 loginV2：登录拿到的 token 已可用，重复登录既多余又更容易触发风控与人机验证。
+3. **恢复与退出用 generation: AtomicLong 隔离**：退出后迟到的恢复结果必须被丢弃，并 closeSession 掉那个没人认领的会话，防止「退出后又悄悄写回凭据」。
+
+错误分流的判据只有一条：**是不是服务端给出的认证结论**。AuthFailed / InvalidSession 删本地会话；Network / RateLimited / InvalidArgument / NotFound / Internal 一律保留并提供重试。Keystore 解密或标签校验失败属本地不可恢复，删坏文件后当作没有会话，绝不把损坏数据交给 Rust。
+
 ## 5. 工程基线
 
 平台：Android 原生，minSdk = 31（Android 12），compileSdk = 37，targetSdk = 37

@@ -266,13 +266,24 @@ class AppController(
             return
         }
         val start = generation.get()
-        val loaded = sessionStore.load(providerId)
-        if (loaded == null) {
+        // 这里只做一次文件存在性判断：解密要碰 Keystore，不能放在调用方线程
+        //（AppViewModel.init 在主线程）。真正的 load 在后台任务里做。
+        if (!sessionStore.exists(providerId)) {
             // 没有保存的会话：什么都不做，登录页照常显示。
             return
         }
         update { it.copy(restoringSession = true, restoreError = null) }
-        submit { performRestore(loaded, start) }
+        submit { loadAndRestore(start) }
+    }
+
+    private fun loadAndRestore(start: Long) {
+        val secret = sessionStore.load(providerId)
+        if (secret == null) {
+            // 文件在，但解不开（Keystore 密钥被清 / 标签不匹配）：按没有会话处理。
+            update { it.copy(restoringSession = false) }
+            return
+        }
+        performRestore(secret, start)
     }
 
     private fun performRestore(secret: ByteArray, start: Long) {

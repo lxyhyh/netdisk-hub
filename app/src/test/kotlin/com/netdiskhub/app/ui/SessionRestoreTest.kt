@@ -1,6 +1,5 @@
 package com.netdiskhub.app.ui
 
-import com.netdiskhub.app.data.SessionStore
 import com.netdiskhub.app.usecase.ErrorKind
 import com.netdiskhub.app.usecase.SessionHandle
 import com.netdiskhub.app.usecase.UseCaseResult
@@ -37,6 +36,11 @@ internal class FakeSessionStore(var blob: ByteArray? = null) : SessionStore {
         return true
     }
 
+    override fun exists(providerId: String): Boolean {
+        calls += "exists"
+        return blob != null
+    }
+
     override fun load(providerId: String): ByteArray? {
         calls += "load"
         return blob?.copyOf()
@@ -71,9 +75,9 @@ private class BlockingRestoreGateway(
 class SessionRestoreTest {
 
     private fun withController(
-        store: SessionStore = FakeSessionStore(),
+        store: FakeSessionStore = FakeSessionStore(),
         gateway: FakeGateway = FakeGateway(),
-        block: (AppController, FakeGateway, SessionStore) -> Unit,
+        block: (AppController, FakeGateway, FakeSessionStore) -> Unit,
     ) {
         val workers = Executors.newSingleThreadExecutor()
         val temp = File(System.getProperty("java.io.tmpdir"), "netdiskhub-restore-test-" + System.nanoTime())
@@ -128,7 +132,9 @@ class SessionRestoreTest {
             controller.awaitIdle()
             assertFalse(controller.state().loggedIn)
             assertFalse(controller.state().restoringSession)
-            assertTrue(store.calls.contains("load"), store.calls.toString())
+            assertTrue(store.calls.contains("exists"), store.calls.toString())
+            // 没有会话时连解密都不该做。
+            assertFalse(store.calls.contains("load"), store.calls.toString())
             assertFalse(gateway.calls.any { it.startsWith("restoreSession") }, gateway.calls.toString())
         }
     }

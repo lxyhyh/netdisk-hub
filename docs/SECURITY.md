@@ -2,7 +2,7 @@
 
 - 状态：草案 v0.1
 - 产出任务：T-001
-- 最后更新：2026-11-26
+- 最后更新：2026-12-11（新增第 7 节会话持久化）
 
 ## 1. token 本地存储
 
@@ -74,3 +74,54 @@ CI workflow 审查清单（T-002e 搭建时逐条核对）：
 - [ ] artifact 上传前有脱敏检查步骤
 - [ ] 测试 mock 数据已脱敏
 - [ ] commit message 无"破解 / 绕过 / 封堵"类描述
+
+## 7. 会话持久化（ADR-007，2026-12-11）
+
+第 1 节写了 token 存 Android Keystore，但此前只存在内存，进程一死就没了。ADR-007 把这条要求真正落地，边界如下。
+
+### 7.1 存的是什么
+
+存的是 Rust 导出的不透明字节（nutstore_resume::encode 的产物），不是 token 本身的可读形态，也不是 SessionHandle。字节里包含 token / user_name / uid / machine_name —— machine_name 必须一起存，否则拼不出 Authorization 前两段。
+
+```text
+magic 8B + version 1B + count 1B + (len u32 + bytes) x 4 + crc32 4B
+```
+
+CRC 不是安全边界，只用于尽早拒绝明显损坏；防篡改靠 AES-GCM 认证标签。Kotlin 侧任何解密失败都按「本地不可恢复」处理：删文件、当作没有会话，绝不把损坏数据交给 Rust。
+
+### 7.2 怎么加密
+
+| 项 | 取值 |
+|---|---|
+| 算法 | AES/GCM/NoPadding |
+| 密钥 | AndroidKeyStore，别名 netdiskhub-session-v1，256 位，不可导出 |
+| IV | 每次加密随机 12 字节，存于文件头 |
+| 认证标签 | 128 位，跟在密文尾部 |
+| AAD | providerId（把密文绑定到 Provider，跨 Provider 挪文件必然解密失败） |
+| 文件 | filesDir/session/<sanitized(providerId)>.bin |
+| 明文生命周期 | save 的 finally 里 blob.fill(0) |
+
+不新增依赖：只用 javax.crypto 与 android.security.keystore，没有引入 androidx.security:security-crypto。
+
+### 7.3 什么时候删
+
+| 触发 | 动作 |
+|---|---|
+| 用户主动退出登录 | 立即删除 |
+| 服务端明确返回 AuthFailed / InvalidSession | 删除，回登录页 |
+| Network / RateLimited / InvalidArgument / NotFound / Internal | 保留，给提示与「重试」 |
+| Keystore 解密失败 / 标签校验失败 / 文件长度不足 | 删除坏文件，按无会话处理 |
+
+第 3 条是这条设计的关键：一次断网不代表 token 失效，把网络错误当登录过期会让自动恢复变成随机失效的功能。
+
+### 7.4 不进哪些地方
+
+- 不进 AppUiState、不进 Compose 参数、不进日志与异常文案。
+- 不进测试报告与 GitHub：仪器测试用的是自己生成的假字节，不是真实凭据。
+- 不进 SessionHandle：句柄只是本地索引，不是凭据。
+
+### 7.5 仍未验证
+
+- 真实坚果云 token 恢复是否被服务端接受（同理：getUserInfoV3 是否是充分的存活判定）。
+- 真实设备上的 Keystore 行为（模拟器与 CI 与用户手机可能不同，尤其是密钥被系统清除时）。
+- 进程被系统杀死后 Android 是否会重新走 AppViewModel.init。
