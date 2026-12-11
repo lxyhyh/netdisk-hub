@@ -15,7 +15,7 @@ import os
 import sys
 import xml.etree.ElementTree as ET
 
-EXPECTED_MIN = 50
+EXPECTED_MIN = 49
 
 T003 = [
     "t01_nativeLibrariesAreLoaded",
@@ -54,7 +54,6 @@ SESSION_STORE = [
     "truncatedFileIsRejected",
     "ciphertextBoundToAnotherProviderCannotBeDecrypted",
     "clearIsIdempotent",
-    "providerIdCannotEscapeTheDirectory",
     "missingFileIsReportedAsNoSession",
 ]
 

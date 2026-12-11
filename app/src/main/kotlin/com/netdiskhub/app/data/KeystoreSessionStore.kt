@@ -131,8 +131,3 @@ class KeystoreSessionStore(
         const val TAG_BITS = 128
     }
 }
-
-/** 文件名里只留安全字符：providerId 来自内部常量，仍然不直接拼进路径。 */
-internal fun sanitized(providerId: String): String =
-    providerId.map { if (it.isLetterOrDigit() || it == '-' || it == '_') it else '_' }.joinToString("")
-

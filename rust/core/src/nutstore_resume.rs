@@ -70,25 +70,37 @@ pub fn decode(bytes: &[u8]) -> Result<SessionSecret, NetdiskError> {
     if bytes.len() > MAX_BLOB_BYTES {
         return Err(corrupted());
     }
-    let (payload, crc) = split_crc(bytes)?;
-    if crc32(payload) != crc {
-        return Err(corrupted());
-    }
-    check_header(payload)?;
-    let mut cursor = HEADER_LEN;
-    let token = read_field(payload, &mut cursor)?;
-    let user_name = read_field(payload, &mut cursor)?;
-    let uid = read_field(payload, &mut cursor)?;
-    let machine_name = read_field(payload, &mut cursor)?;
-    if cursor != payload.len() {
-        return Err(corrupted());
-    }
+    let payload = verified(bytes)?;
+    let [token, user_name, uid, machine_name] = read_fields(payload)?;
     Ok(SessionSecret {
         token,
         user_name,
         uid,
         machine_name,
     })
+}
+
+/// 先验 crc 再验头部：两步都通过才认为结构可信。
+fn verified(bytes: &[u8]) -> Result<&[u8], NetdiskError> {
+    let (payload, crc) = split_crc(bytes)?;
+    if crc32(payload) != crc {
+        return Err(corrupted());
+    }
+    check_header(payload)?;
+    Ok(payload)
+}
+
+/// 按固定顺序读出四个字段，并要求刚好用到末尾（多一个字节都算损坏）。
+fn read_fields(payload: &[u8]) -> Result<[String; FIELD_COUNT as usize], NetdiskError> {
+    let mut cursor = HEADER_LEN;
+    let mut fields: [String; FIELD_COUNT as usize] = std::array::from_fn(|_| String::new());
+    for slot in fields.iter_mut() {
+        *slot = read_field(payload, &mut cursor)?;
+    }
+    if cursor != payload.len() {
+        return Err(corrupted());
+    }
+    Ok(fields)
 }
 
 /// 同一句文案：不区分「太短 / magic 不对 / 版本不认识」，避免把内部布局当成线索暴露出去。

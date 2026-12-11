@@ -3,9 +3,7 @@ package com.netdiskhub.app
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.netdiskhub.app.data.KeystoreSessionStore
-import com.netdiskhub.app.data.sanitized
 import org.junit.Assert.assertArrayEquals
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -101,15 +99,6 @@ class SessionStoreTest {
         store.clear("never-saved")
         store.clear("never-saved")
         assertNull(store.load("never-saved"))
-    }
-
-    @Test
-    fun providerIdCannotEscapeTheDirectory() {
-        // providerId 来自内部常量，但仍然不允许拼出路径穿越：
-        // 点号和斜杠都被替换掉，结果里不可能再出现路径分隔符或上级目录。
-        assertEquals("___etc", sanitized("../etc"))
-        assertFalse("文件名里不得出现路径分隔符", sanitized("../etc").contains('/'))
-        assertFalse("文件名里不得出现上级目录", sanitized("../etc").contains(".."))
     }
 
     @Test
