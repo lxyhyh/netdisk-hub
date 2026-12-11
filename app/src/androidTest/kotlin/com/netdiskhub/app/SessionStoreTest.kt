@@ -3,6 +3,7 @@ package com.netdiskhub.app
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.netdiskhub.app.data.KeystoreSessionStore
+import com.netdiskhub.app.data.sanitized
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
