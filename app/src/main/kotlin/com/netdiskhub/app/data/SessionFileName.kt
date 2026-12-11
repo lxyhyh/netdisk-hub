@@ -17,10 +17,15 @@ internal fun sanitized(providerId: String): String =
  * 会让文件名落进 Unicode 归一化（NFC/NFD）的坑里 —— 同一 providerId 在不同
  * 输入法下可能产生两个不同的文件名。providerId 本身都是 ASCII 常量，收窄没有代价。
  *
- * 用集合查表而不是一串 || 比较：分支不增加圈复杂度，也不会因为漏一个字符就静默放行。
+ * 用集合查表而不是一串或运算：分支不增加圈复杂度，也不会因为漏一个字符就静默放行。
  */
 private fun Char.isSafeFileNameChar(): Boolean = this in SAFE_FILE_NAME_CHARS
 
 /** 允许原样保留的字符集合。 */
-private val SAFE_FILE_NAME_CHARS: Set<Char> =
-    (('a'..'z') + ('A'..'Z') + ('0'..'9') + "-_").toSet()
+private val SAFE_FILE_NAME_CHARS: Set<Char> = buildSet {
+    addAll('a'..'z')
+    addAll('A'..'Z')
+    addAll('0'..'9')
+    add('-')
+    add('_')
+}
