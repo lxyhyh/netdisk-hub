@@ -11,16 +11,16 @@ internal fun sanitized(providerId: String): String =
     providerId.map { if (it.isSafeFileNameChar()) it else '_' }.joinToString("")
 
 /**
- * 只接受 ASCII 字母数字与 `-` `_`。
+ * 只接受 ASCII 字母数字与连字符、下划线。
  *
- * 不用 `Char.isLetterOrDigit()`：它对中文、全角字母、罗马数字都返回 true，
+ * 不用 Char.isLetterOrDigit()：它对中文、全角字母、罗马数字都返回 true，
  * 会让文件名落进 Unicode 归一化（NFC/NFD）的坑里 —— 同一 providerId 在不同
  * 输入法下可能产生两个不同的文件名。providerId 本身都是 ASCII 常量，收窄没有代价。
  *
- * 三个区间各自查一次，`-` 与 `_` 走字符串包含，避免一长串 `||` 把圈复杂度顶上去。
+ * 用集合查表而不是一串 || 比较：分支不增加圈复杂度，也不会因为漏一个字符就静默放行。
  */
-private fun Char.isSafeFileNameChar(): Boolean =
-    this in 'a'..'z' || this in 'A'..'Z' || this in '0'..'9' || this in SAFE_PUNCTUATION
+private fun Char.isSafeFileNameChar(): Boolean = this in SAFE_FILE_NAME_CHARS
 
-/** 允许原样保留的两个标点。 */
-private const val SAFE_PUNCTUATION = "-_"
+/** 允许原样保留的字符集合。 */
+private val SAFE_FILE_NAME_CHARS: Set<Char> =
+    (('a'..'z') + ('A'..'Z') + ('0'..'9') + "-_").toSet()
