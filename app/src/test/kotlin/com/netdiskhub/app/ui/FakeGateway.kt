@@ -60,6 +60,22 @@ internal open class FakeGateway : ProviderGateway {
         return nextChallengeLogin ?: nextLogin
     }
 
+    /** 导出的会话凭据；默认给一段可辨认的假字节。 */
+    var nextResumeBlob: UseCaseResult<ByteArray> = UseCaseResult.Success(ByteArray(4) { 7 })
+
+    /** 恢复会话的返回值；默认成功。 */
+    var nextRestore: UseCaseResult<SessionHandle> = UseCaseResult.Success(SessionHandle("kh-restored", PROVIDER_ID))
+
+    override open fun resumeBlob(handle: SessionHandle): UseCaseResult<ByteArray> {
+        calls += "resumeBlob"
+        return nextResumeBlob
+    }
+
+    override open fun restoreSession(providerId: String, secret: ByteArray): UseCaseResult<SessionHandle> {
+        calls += "restoreSession:" + secret.size
+        return nextRestore
+    }
+
     override open fun closeSession(handle: SessionHandle): UseCaseResult<Unit> {
         calls += "closeSession"
         return UseCaseResult.Success(Unit)

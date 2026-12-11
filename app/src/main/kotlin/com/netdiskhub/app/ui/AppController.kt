@@ -1,5 +1,7 @@
 package com.netdiskhub.app.ui
 
+import com.netdiskhub.app.data.NoopSessionStore
+import com.netdiskhub.app.data.SessionStore
 import com.netdiskhub.app.usecase.ErrorKind
 import com.netdiskhub.app.usecase.FilePage
 import com.netdiskhub.app.usecase.ProviderGateway
@@ -28,6 +30,7 @@ class AppController(
     private val worker: Executor,
     private val tempDir: File,
     private val providerId: String = MVP_PROVIDER_ID,
+    private val sessionStore: SessionStore = NoopSessionStore,
 ) {
 
     private val lock = Any()
@@ -44,6 +47,13 @@ class AppController(
     // 只排一个探针任务并不能证明后者也跑完了，所以等待必须按任务计数收敛。
     private val submitted = AtomicLong(0)
     private val finished = AtomicLong(0)
+
+    // 恢复只允许尝试一次（Compose 重组、Activity 重建都会再调 restoreNow）。
+    private var restoreAttempted = false
+
+    // 登录/退出会推进这个计数器，用来丢弃「已经过期」的恢复结果：
+    // 用户点了退出，后台那次恢复就算成功也不许把会话写回来。
+    private val generation = AtomicLong(0)
 
     /** 当前状态快照；界面线程随时可读。 */
     fun state(): AppUiState = synchronized(lock) { uiState }
@@ -211,7 +221,11 @@ class AppController(
         synchronized(lock) {
             session = null
             pendingChallenge = null
+            // 退出后任何在途的恢复都作废，不允许它把会话写回来。
+            generation.incrementAndGet()
+            restoreAttempted = true
         }
+        sessionStore.clear(providerId)
         update { AppUiState() }
         if (handle != null) {
             submit { gateway.closeSession(handle) }
@@ -232,6 +246,80 @@ class AppController(
         }
         submit { gateway.close() }
     }
+
+    /**
+     * 启动时尝试恢复上次保存的会话。**只执行一次**。
+     *
+     * 范围严格限定：存在已保存的加密会话时尝试一次，成功后按正常首屏流程读目录；
+     * 不做周期刷新、不在后台重新登录、不无限重试。
+     */
+    fun restoreNow() {
+        val shouldRun = synchronized(lock) {
+            if (restoreAttempted) {
+                false
+            } else {
+                restoreAttempted = true
+                true
+            }
+        }
+        if (!shouldRun) {
+            return
+        }
+        val start = generation.get()
+        val loaded = sessionStore.load(providerId)
+        if (loaded == null) {
+            // 没有保存的会话：什么都不做，登录页照常显示。
+            return
+        }
+        update { it.copy(restoringSession = true, restoreError = null) }
+        submit { performRestore(loaded, start) }
+    }
+
+    private fun performRestore(secret: ByteArray, start: Long) {
+        val result = gateway.restoreSession(providerId, secret)
+        secret.fill(0)
+        // 用户在这期间登录或退出了：这次恢复的结果已经过期，直接丢掉。
+        if (generation.get() != start) {
+            (result as? UseCaseResult.Success)?.let { submit { gateway.closeSession(it.value) } }
+            return
+        }
+        when (result) {
+            is UseCaseResult.Success -> {
+                update { it.copy(restoringSession = false, restoreError = null) }
+                onLoginSuccess(result.value)
+            }
+            is UseCaseResult.Failure -> onRestoreFailure(result.error)
+        }
+    }
+
+    /**
+     * 恢复失败的分流。
+     *
+     * 只有服务端明确判定凭据作废才删本地数据；网络类失败必须保留，让用户能重试，
+     * 否则一次断网就会让「自动恢复」变成「每次都要重输密码」。
+     */
+    private fun onRestoreFailure(error: UseCaseError) {
+        if (error.kind == ErrorKind.AUTH_FAILED || error.kind == ErrorKind.INVALID_SESSION) {
+            sessionStore.clear(providerId)
+        }
+        update {
+            it.copy(
+                restoringSession = false,
+                restoreError = messageFor(error.kind, error.detail),
+            )
+        }
+    }
+
+    /** 用户主动重试恢复（只针对网络类失败）。 */
+    fun retryRestore() {
+        val loaded = sessionStore.load(providerId) ?: return
+        val start = generation.get()
+        update { it.copy(restoringSession = true, restoreError = null) }
+        submit { performRestore(loaded, start) }
+    }
+
+    /** 用户放弃恢复提示，直接手动登录。 */
+    fun dismissRestoreError() = update { it.copy(restoreError = null) }
 
     /** 测试用：等 worker 上已提交的任务全部跑完。生产代码不调用。 */
     internal fun awaitIdle(timeoutMs: Long = 10_000L): Boolean {
@@ -310,7 +398,11 @@ class AppController(
 
     private fun onLoginSuccess(handle: SessionHandle) {
         val name = providerNameOf(handle)
-        synchronized(lock) { session = handle }
+        synchronized(lock) {
+            session = handle
+            // 手动登录成功：作废此前所有在途的恢复结果。
+            generation.incrementAndGet()
+        }
         update {
             it.copy(
                 loginInProgress = false,
@@ -321,8 +413,26 @@ class AppController(
                 trail = rootTrail(),
             )
         }
+        formatSession(handle)
         submit { performSpaces(handle) }
         reload()
+    }
+
+    /**
+     * 把当前会话交给加密存储。
+     *
+     * 保存失败不改变登录结果，但必须告诉用户「下次还要重新登录」，不假装持久化成功。
+     */
+    private fun formatSession(handle: SessionHandle) {
+        val blob = when (val result = gateway.resumeBlob(handle)) {
+            is UseCaseResult.Success -> result.value
+            // 不支持的 Provider（例如没有可持久化凭据的 Mock）不算错误，静默跳过。
+            is UseCaseResult.Failure -> return
+        }
+        val saved = sessionStore.save(handle.providerId, blob)
+        if (!saved) {
+            notify(UiNotice(NOT_SAVED, true))
+        }
     }
 
     /**
@@ -472,5 +582,6 @@ class AppController(
     companion object {
         const val SAVE_TARGET_UNAVAILABLE: String = "无法写入所选位置，请换一个目录重试"
         const val SAVE_COPY_FAILED: String = "保存到所选位置失败："
+        const val NOT_SAVED: String = "登录成功，但这台设备没能保存登录状态，下次打开还要重新登录"
     }
 }

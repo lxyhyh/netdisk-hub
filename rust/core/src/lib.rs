@@ -25,6 +25,7 @@ pub mod nutstore_backend;
 pub mod nutstore_files;
 pub mod nutstore_identity;
 pub mod nutstore_profile;
+pub mod nutstore_resume;
 pub mod nutstore_wire;
 pub mod provider;
 pub mod ureq_transport;

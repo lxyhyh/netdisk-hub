@@ -22,6 +22,7 @@ use crate::model::{
 use crate::nutstore_auth::{NutstoreAuth, NutstoreCredentials};
 use crate::nutstore_files::{self as files, Sandbox, UserInfo};
 use crate::nutstore_profile::NutstoreProfile;
+use crate::nutstore_resume;
 use crate::nutstore_wire;
 use crate::provider::{ProviderBackend, SessionContext};
 
@@ -473,6 +474,35 @@ impl ProviderBackend for NutstoreBackend {
             })?;
         state.sandbox = chosen;
         Ok(())
+    }
+
+    /// 导出可落盘的会话凭据（含明文 token，调用方负责加密）。
+    fn export_session_secret(&self, session: &SessionContext) -> Result<Vec<u8>, NetdiskError> {
+        self.with_session(session, |state| {
+            Ok(nutstore_resume::encode(&nutstore_resume::SessionSecret {
+                token: state.credentials.token.clone(),
+                user_name: state.credentials.user_name.clone(),
+                uid: state.credentials.uid.clone(),
+                machine_name: state.credentials.machine_name.clone(),
+            }))
+        })
+    }
+
+    /// 用保存的字节恢复会话。
+    ///
+    /// 只发一次 getUserInfoV3 验证凭据是否还有效，**不重发登录**：登录成功时
+    /// 已经拿到了 token，这里再发一次密码登录既多余，也会在风控下更容易触发
+    /// 人机验证。凭据失效时返回 AuthFailed / InvalidSession，由调用方清理本地数据。
+    fn restore_session(&self, secret: &[u8]) -> Result<SessionContext, NetdiskError> {
+        let decoded = nutstore_resume::decode(secret)?;
+        let credentials = NutstoreCredentials {
+            token: decoded.token,
+            user_name: decoded.user_name,
+            uid: decoded.uid,
+            machine_name: decoded.machine_name,
+        };
+        let state = self.load_state(&credentials)?;
+        self.store_session(state)
     }
 }
 
@@ -1317,5 +1347,98 @@ mod tests {
         let list = backend.spaces(&session()).expect("应能列出空间");
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].name, "个人");
+    }
+
+    #[test]
+    fn exported_secret_round_trips_through_restore() {
+        // 恢复只发一次用户信息，随后的列目录再要一页。
+        let (backend, transport) = logged_in(vec![
+            HttpResponse::ok(user_info_body()),
+            HttpResponse::ok(listing_body()),
+        ]);
+        let blob = backend
+            .export_session_secret(&session())
+            .expect("应能导出会话凭据");
+        // 导出必须包含 Authorization 需要的四段信息，缺一段恢复后就连不上。
+        let decoded = crate::nutstore_resume::decode(&blob).expect("导出的字节必须能解码");
+        assert_eq!(decoded.token, "tok-1");
+        assert_eq!(decoded.user_name, "alice");
+        assert_eq!(decoded.uid, "42");
+        assert_eq!(decoded.machine_name, "bWFjaGluZS0x");
+
+        let before = transport.request_count();
+        let restored = backend.restore_session(&blob).expect("凭据有效时应能恢复");
+        // 恢复只应当再发一次用户信息，不得重发登录，也不得再取人机验证票据。
+        let requests = transport.recorded();
+        assert_eq!(requests.len(), before + 1);
+        let last = requests.last().expect("应有用户信息请求");
+        assert!(last.url.contains("/cmd/getUserInfoV3"), "{}", last.url);
+        let auth = last
+            .header("Authorization")
+            .expect("恢复后的请求必须带 Authorization");
+        assert!(auth.contains("YWxpY2U="));
+        assert_ne!(restored.id, session().id);
+        let page = backend
+            .list(&restored, &root(), &opts())
+            .expect("恢复出的会话必须可用");
+        assert!(!page.entries.is_empty());
+    }
+
+    #[test]
+    fn corrupting_the_secret_is_rejected_without_any_request() {
+        let (backend, transport) = logged_in(Vec::new());
+        let mut blob = backend
+            .export_session_secret(&session())
+            .expect("应能导出会话凭据");
+        let last = blob.len() - 6;
+        blob[last] ^= 0xFF;
+        let before = transport.request_count();
+        let error = backend
+            .restore_session(&blob)
+            .expect_err("损坏的数据必须拒绝");
+        assert!(
+            matches!(error, NetdiskError::InvalidArgument { .. }),
+            "{error:?}"
+        );
+        // 本地就能判定的损坏不得发出任何请求。
+        assert_eq!(transport.request_count(), before);
+    }
+
+    #[test]
+    fn restoring_with_revoked_credentials_surfaces_auth_failure() {
+        // 服务端把凭据判为失效：恢复必须如实抛出，不能假装成功。
+        let revoked = HttpResponse::with_status(
+            401,
+            r#"{"errorCode":"AuthenticationFailed","message":"token expired"}"#,
+        );
+        let (backend, _) = logged_in(vec![revoked]);
+        let blob = backend
+            .export_session_secret(&session())
+            .expect("应能导出会话凭据");
+        let error = backend
+            .restore_session(&blob)
+            .expect_err("凭据失效必须报错");
+        assert!(
+            matches!(
+                error,
+                NetdiskError::AuthFailed { .. } | NetdiskError::InvalidSession { .. }
+            ),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn restoring_with_an_unknown_session_cannot_export() {
+        let (backend, _) = logged_in(Vec::new());
+        let foreign = SessionContext {
+            id: "nutstore-99".to_string(),
+        };
+        let error = backend
+            .export_session_secret(&foreign)
+            .expect_err("别人的句柄不能导出");
+        assert!(
+            matches!(error, NetdiskError::InvalidSession { .. }),
+            "{error:?}"
+        );
     }
 }

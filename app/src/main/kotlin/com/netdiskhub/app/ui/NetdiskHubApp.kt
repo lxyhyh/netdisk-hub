@@ -60,6 +60,9 @@ fun NetdiskHubApp(viewModel: AppViewModel, onRequestSave: (RemoteEntry) -> Unit)
         ) {
             Column(Modifier.fillMaxSize()) {
                 when {
+                    state.restoringSession && !state.loggedIn -> SessionRestoringPanel(
+                        modifier = Modifier.weight(1f),
+                    )
                     state.verificationVisible -> VerificationPanel(
                         submitting = state.verificationSubmitting,
                         error = state.verificationError,
@@ -72,11 +75,20 @@ fun NetdiskHubApp(viewModel: AppViewModel, onRequestSave: (RemoteEntry) -> Unit)
                         actions = browseActions,
                         modifier = Modifier.weight(1f),
                     )
-                    else -> LoginScreen(
-                        state = state,
-                        actions = loginActions,
-                        modifier = Modifier.weight(1f),
-                    )
+                    else -> Column(Modifier.weight(1f)) {
+                        if (state.restoreError != null) {
+                            RestoreErrorBanner(
+                                message = state.restoreError,
+                                onRetry = viewModel::retryRestore,
+                                onDismiss = viewModel::dismissRestoreError,
+                            )
+                        }
+                        LoginScreen(
+                            state = state,
+                            actions = loginActions,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
         }

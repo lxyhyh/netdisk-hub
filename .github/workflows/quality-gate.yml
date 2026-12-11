@@ -182,6 +182,10 @@ jobs:
           #     菜单项名称、排序方向、退出确认文案全部在 BrowseLabels 里（被单测
           #     覆盖，仍在门禁内），条目第二行与大小在 FilePresentation 里（同样
           #     被覆盖）。四个 Compose 文件只剩布局与组合，宿主机没有可执行路径。
+          #   - SessionRestoreKt：恢复态的加载面板与失败提示条，纯 @Composable。
+          #   - KeystoreSessionStore：直接依赖 AndroidKeyStore 与 javax.crypto，
+          #     宿主机 JVM 既没有 AndroidKeyStore provider 也无法实例化，覆盖率恒 0；
+          #     它的分流规则（什么时候保存/清除）在 AppController 里被单测覆盖。
           python3 scripts/tool-compat/crap_from_jacoco.py /tmp/quality/jacoco-report.xml \
             --threshold 6 \
             --include com.netdiskhub.app \
@@ -195,6 +199,9 @@ jobs:
             --exclude com.netdiskhub.app.ui.preview.UiPreviewActivity \
             --exclude com.netdiskhub.app.ui.verification.VerificationPanelKt \
             --exclude com.netdiskhub.app.ui.verification.TencentCaptchaView \
+            --exclude com.netdiskhub.app.ui.SessionRestoreKt \
+            --exclude com.netdiskhub.app.ui.theme.AppThemeKt \
+            --exclude com.netdiskhub.app.data.KeystoreSessionStore \
             --top 20 --json /tmp/quality/kotlin-crap.json | tee /tmp/quality/kotlin-crap.txt
 
       - name: Collect android quality reports

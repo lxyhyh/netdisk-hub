@@ -194,11 +194,16 @@ object PreviewCaseHolder {
     /** 深色用例显式切换主题，其余跟随系统（仪器测试环境是浅色）。 */
     fun isDark(case: String): Boolean = case == CASE_DARK
 
-    fun topBarPreview(case: String): TopBarPreview = when (case) {
-        CASE_SEARCH -> TopBarPreview.SEARCH
-        CASE_LOCATION_MENU -> TopBarPreview.LOCATION_MENU
-        CASE_OVERFLOW_MENU -> TopBarPreview.OVERFLOW_MENU
-        CASE_LOGOUT_CONFIRM -> TopBarPreview.LOGOUT_CONFIRM
-        else -> TopBarPreview.NONE
-    }
+    /**
+     * 需要展开顶栏浮层的用例。用映射表而不是 when 链：debug 源集在宿主机上
+     * 覆盖率恒为 0，每多一个分支都会成倍抬高 CRAP，而这里本来只是查表。
+     */
+    private val TOP_BAR_PREVIEWS: Map<String, TopBarPreview> = mapOf(
+        CASE_SEARCH to TopBarPreview.SEARCH,
+        CASE_LOCATION_MENU to TopBarPreview.LOCATION_MENU,
+        CASE_OVERFLOW_MENU to TopBarPreview.OVERFLOW_MENU,
+        CASE_LOGOUT_CONFIRM to TopBarPreview.LOGOUT_CONFIRM,
+    )
+
+    fun topBarPreview(case: String): TopBarPreview = TOP_BAR_PREVIEWS[case] ?: TopBarPreview.NONE
 }

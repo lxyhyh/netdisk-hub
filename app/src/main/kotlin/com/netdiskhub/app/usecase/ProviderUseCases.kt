@@ -122,6 +122,30 @@ class ProviderUseCases(
             SessionHandle(id, providerId)
         }
 
+    /**
+     * 导出可持久化的会话凭据。
+     *
+     * 返回的字节含明文 token，调用方必须立刻加密落盘，不得打印、不得放进界面状态。
+     * 不支持的 Provider 返回 UNSUPPORTED。
+     */
+    fun resumeBlob(handle: SessionHandle): UseCaseResult<ByteArray> = guarded("resumeBlob") {
+        val entry = entryFor(handle)
+        entry.client.resumeBlob(entry.session)
+    }
+
+    /**
+     * 用保存的字节恢复会话。
+     *
+     * 数据损坏返回 INVALID_ARGUMENT；凭据被服务端拒绝返回 AUTH_FAILED / INVALID_SESSION，
+     * 调用方应删除本地保存的数据。
+     */
+    fun restoreSession(providerId: String, secret: ByteArray): UseCaseResult<SessionHandle> =
+        guarded("restoreSession") {
+            val client = clientFor(providerId)
+            val session = client.restoreSession(secret)
+            remember(providerId, client, session)
+        }
+
     /** 关闭会话并释放 Rust 侧句柄。重复关闭返回 INVALID_SESSION。 */
     fun closeSession(handle: SessionHandle): UseCaseResult<Unit> = guarded("closeSession") {
         val entry = synchronized(lock) { sessions.remove(handle.handleId) }

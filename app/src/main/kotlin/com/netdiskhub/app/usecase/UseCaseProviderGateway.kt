@@ -27,6 +27,11 @@ class UseCaseProviderGateway(
     ): UseCaseResult<SessionHandle> =
         useCases.openSessionWithChallenge(providerId, auth, ticket, token)
 
+    override fun resumeBlob(handle: SessionHandle): UseCaseResult<ByteArray> = useCases.resumeBlob(handle)
+
+    override fun restoreSession(providerId: String, secret: ByteArray): UseCaseResult<SessionHandle> =
+        useCases.restoreSession(providerId, secret)
+
     override fun closeSession(handle: SessionHandle): UseCaseResult<Unit> = useCases.closeSession(handle)
 
     override fun spaces(handle: SessionHandle): UseCaseResult<List<SpaceView>> = useCases.spaces(handle)

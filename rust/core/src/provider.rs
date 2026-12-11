@@ -115,6 +115,27 @@ pub trait ProviderBackend: Send + Sync {
             detail: "该 Provider 不支持切换空间".to_string(),
         })
     }
+
+    /// 导出一份「可以落盘」的会话凭据。
+    ///
+    /// 返回的字节**含明文 token**，只能交给加密存储；绝不能原样落盘、打日志或
+    /// 暴露给 UI。默认实现明确报 Unsupported，避免不支持会话的 Provider 被
+    /// 静默当成支持。
+    fn export_session_secret(&self, _session: &SessionContext) -> Result<Vec<u8>, NetdiskError> {
+        Err(NetdiskError::Unsupported {
+            detail: "该 Provider 不支持保存登录状态".to_string(),
+        })
+    }
+
+    /// 用 [`ProviderBackend::export_session_secret`] 的字节重新建立会话。
+    ///
+    /// 实现方必须自己向服务端确认凭据是否仍然有效；返回 AuthFailed /
+    /// InvalidSession 表示凭据已作废，调用方应删除本地保存的数据。
+    fn restore_session(&self, _secret: &[u8]) -> Result<SessionContext, NetdiskError> {
+        Err(NetdiskError::Unsupported {
+            detail: "该 Provider 不支持恢复登录状态".to_string(),
+        })
+    }
 }
 
 /// 契约测试的输入。

@@ -30,6 +30,16 @@ interface ProviderGateway : AutoCloseable {
         token: String,
     ): UseCaseResult<SessionHandle>
 
+    /**
+     * 导出可持久化的会话凭据（不透明字节，内含明文 token）。
+     *
+     * 调用方必须立刻交给加密存储，不得打印、不得放进界面状态。
+     */
+    fun resumeBlob(handle: SessionHandle): UseCaseResult<ByteArray>
+
+    /** 用保存的字节恢复会话；数据损坏或被服务端拒绝时返回对应错误。 */
+    fun restoreSession(providerId: String, secret: ByteArray): UseCaseResult<SessionHandle>
+
     fun closeSession(handle: SessionHandle): UseCaseResult<Unit>
 
     /** 可切换的网盘空间；只有多空间 Provider 会返回非空列表。 */

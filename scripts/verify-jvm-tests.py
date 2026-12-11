@@ -18,7 +18,7 @@ import os
 import sys
 import xml.etree.ElementTree as ET
 
-MIN_TESTS = 152
+MIN_TESTS = 170
 
 RESULT_DIR = "app/build/test-results/testDebugUnitTest"
 HTML_DIR = "app/build/reports/tests/testDebugUnitTest"
@@ -38,6 +38,20 @@ REQUIRED_CASES = [
     "trimmedSpaceNameTreatsBlankAsAbsent",
     "providerFallbackNeverReturnsAnEmptyTitle",
     "rootLocationShowsTheProviderNameOnce",
+    "darkThemeSelectsTheDarkColorScheme",
+    "lightThemeSelectsTheLightColorScheme",
+    "theTwoSchemesAreNotTheSameObject",
+    "savedSessionIsRestoredOnStartupAndLoadsTheFirstDirectory",
+    "restoreRunsOnlyOnceEvenIfCalledRepeatedly",
+    "withoutASavedSessionNothingHappens",
+    "networkFailureKeepsTheSavedSessionAndAllowsRetry",
+    "revokedCredentialsClearTheSavedSession",
+    "invalidSessionClearsTheSavedSession",
+    "nonAuthFailuresKeepTheSavedSession",
+    "loginSuccessSavesTheSession",
+    "failedSaveIsReportedInsteadOfPretended",
+    "logoutClearsTheSavedSession",
+    "loggingOutDuringRestoreDiscardsTheLateResult",
     "onlyOneSpaceMeansNoSpaceSelector",
     "unknownCurrentSpaceFallsBackToTheFirstOne",
     "everySortOptionHasAMenuLabel",

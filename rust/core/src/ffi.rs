@@ -203,6 +203,22 @@ impl NetdiskClient {
             .map(Session::wrap)
     }
 
+    /// 导出可持久化的会话凭据（不透明字节，内含明文 token）。
+    ///
+    /// 调用方必须立刻加密落盘，不得打印、不得放进 UI 状态。不支持的 Provider
+    /// 返回 `Unsupported`。
+    pub fn resume_blob(&self, session: &Arc<Session>) -> Result<Vec<u8>, NetdiskError> {
+        self.backend.export_session_secret(&session.context)
+    }
+
+    /// 用 [`NetdiskClient::resume_blob`] 的字节恢复会话。
+    ///
+    /// 数据损坏返回 `InvalidArgument`；凭据被服务端拒绝返回 `AuthFailed` /
+    /// `InvalidSession`，调用方应删除本地保存的数据。
+    pub fn restore_session(&self, secret: Vec<u8>) -> Result<Arc<Session>, NetdiskError> {
+        self.backend.restore_session(&secret).map(Session::wrap)
+    }
+
     /// 列目录。
     pub fn list(
         &self,

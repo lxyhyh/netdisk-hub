@@ -53,6 +53,10 @@ data class AppUiState(
     val sortOption: SortOption = SortOption.NAME,
     /** 是否升序。 */
     val sortAscending: Boolean = true,
+    /** 正在用保存的会话恢复登录：界面显示独立加载态，不闪登录页。 */
+    val restoringSession: Boolean = false,
+    /** 恢复失败的提示；与 loginError 分开，因为恢复失败仍要留在登录页可手动登录。 */
+    val restoreError: String? = null,
 ) {
     /** 过滤 + 排序后真正展示的条目。原始 entries 保持不变，清空搜索后立刻恢复。 */
     val visibleEntries: List<RemoteEntry>

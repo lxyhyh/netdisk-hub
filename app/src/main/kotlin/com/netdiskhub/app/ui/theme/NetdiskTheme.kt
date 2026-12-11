@@ -1,10 +1,8 @@
 package com.netdiskhub.app.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
-import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
 /**
@@ -30,7 +28,7 @@ private val DarkSurfaceVariant = Color(0xFF262A2F)
 private val DarkOnSurfaceVariant = Color(0xFFB4BAC2)
 private val DarkOutline = Color(0xFF3A4048)
 
-private val NetdiskLightColors = lightColorScheme(
+internal val NetdiskLightColors = lightColorScheme(
     primary = BrandPrimary,
     onPrimary = Color.White,
     primaryContainer = Color(0xFFD8E3FF),
@@ -48,7 +46,7 @@ private val NetdiskLightColors = lightColorScheme(
     outline = Color(0xFFC9D2E0),
 )
 
-private val NetdiskDarkColors = darkColorScheme(
+internal val NetdiskDarkColors = darkColorScheme(
     primary = LightPrimaryDark,
     onPrimary = Color(0xFF0A2E6B),
     primaryContainer = Color(0xFF26406B),
@@ -67,14 +65,11 @@ private val NetdiskDarkColors = darkColorScheme(
 )
 
 /**
- * 整个应用统一套这一层主题。
+ * 按是否需要深色选配色。
  *
- * [darkTheme] 默认跟随系统；只有截图预览会显式传 true，用来拿到深色态的静态画面。
+ * 刻意抽成一个普通函数：@Composable 在宿主机 JVM 上没有可执行的调用路径，
+ * 覆盖率恒为 0，而 CRAP 又会把 Compose 的展开算成圈复杂度。真正的选择逻辑
+ * 只是一个布尔分支，放在这里就能被单元测试直接断言。
  */
-@Composable
-fun NetdiskTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = if (darkTheme) NetdiskDarkColors else NetdiskLightColors,
-        content = content,
-    )
-}
+internal fun colorSchemeFor(darkTheme: Boolean): ColorScheme =
+    if (darkTheme) NetdiskDarkColors else NetdiskLightColors

@@ -5,6 +5,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import com.netdiskhub.app.data.KeystoreSessionStore
 import com.netdiskhub.app.platform.AndroidClientEnvironment
 import com.netdiskhub.app.usecase.ProviderUseCases
 import com.netdiskhub.app.usecase.UseCaseProviderGateway
@@ -29,6 +30,9 @@ class AppViewModel internal constructor(
 
     init {
         controller.observe { latest -> state.value = latest }
+        // 只在这里尝试一次自动恢复。controller 内部还有一道一次性保护，
+        // 因此 Activity 重建、Compose 重组都不会重复发起。
+        controller.restoreNow()
     }
 
     fun onAccountChanged(value: String) = controller.onAccountChanged(value)
@@ -64,6 +68,10 @@ class AppViewModel internal constructor(
 
     fun onVerificationFailed(message: String) = controller.onVerificationFailed(message)
 
+    fun retryRestore() = controller.retryRestore()
+
+    fun dismissRestoreError() = controller.dismissRestoreError()
+
     fun logout() = controller.logout()
 
     fun clearNotice() = controller.clearNotice()
@@ -90,7 +98,11 @@ class AppViewModel internal constructor(
             val tempDir: File = File(application.cacheDir, "downloads").apply { mkdirs() }
             val env = AndroidClientEnvironment.load(application)
             val gateway = UseCaseProviderGateway(ProviderUseCases(env))
-            return AppViewModel(AppController(gateway, workers, tempDir), workers) as T
+            val sessionStore = KeystoreSessionStore(application)
+            return AppViewModel(
+                AppController(gateway, workers, tempDir, sessionStore = sessionStore),
+                workers,
+            ) as T
         }
     }
 }
