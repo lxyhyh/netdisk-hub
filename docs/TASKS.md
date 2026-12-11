@@ -2566,6 +2566,87 @@ build 曾失败于 AppControllerIntegrationTest.pagingAppendsTheNextPageInsteadO
 - 下拉刷新的手势体验、长列表滚动性能未评估。
 - 排序与搜索仍只作用于已加载条目。
 
+
+## 任务 A：浏览页信息架构重做（2026-12-11）
+
+用户反馈三条：界面太丑、布局混乱割裂；不像手机文件管理器，像多个独立控件拼起来的页面；每次重进都要重新登录（第三条属任务 B）。任务 A 只解决前两条，且明确不是「调间距 / 加图标 / 改圆角」，而是重排信息层级与导航方式。
+
+任务编号沿用用户口头称呼（任务 A / 任务 B），未新增 T-1xx 编号。
+
+### 设计决定
+
+| 问题 | 旧做法 | 新做法 | 理由 |
+|---|---|---|---|
+| 顶栏表达位置 | 主标题=空间名，副标题=网盘名，再单独一行面包屑 | 主行=当前目录名（根目录时=空间名），副行=位置上文；点标题弹「位置菜单」 | 三处重复表达同一件事，改成一处置主表达 + 按需展开 |
+| 搜索 | 独立大搜索条长期占据列表上方 | 同一个 TopAppBar 内的临时输入态 | 搜索是偶发操作，不占常驻空间，也不再出现第二个顶栏 |
+| 排序 | 三个 SegmentedButton 常驻列表头 | 进溢出菜单：三项排序 + 刷新 + 退出登录 | 排序是辅助操作；列表头整行（含「共 N 项」）取消 |
+| 条目 | ListItem + 40dp 彩色图标底座 + 分隔线 | 56dp 自绘行：24dp 无底座图标、文件名 bodyLarge、右对齐大小 64dp、目录箭头、无分隔线 | 去掉卡片感，连续紧凑；文件名是主信息 |
+| 辅助信息 | 「大小 · 时间」合并一行 | 只显示修改时间，大小单列右对齐 | 两者同行在 320dp 上会挤；扫读时关心的是名字与大小 |
+| 空/错/加载 | 各自居中大字 | 骨架 8 行、空态 ic_inbox + 说明、错误态 ic_warning + 重试，都留在同一列表区 | 状态切换不跳版 |
+| 深浅色 | 只有 lightColorScheme | 补 darkColorScheme + 跟随系统 | UI_DIRECTION.md 既有要求，属落实而非新增范围 |
+| 退出登录 | 顶栏常驻退出图标 | 进溢出菜单 + AlertDialog 二次确认 | 破坏性操作不该一键可达 |
+
+### 文件拆分
+
+浏览页从单文件 528 行拆成四个：BrowseTopBar.kt（顶栏 + 位置菜单 + 溢出菜单 + 退出确认 + 顶栏内搜索输入态）、BrowseList.kt（56dp 行与自动翻页）、BrowseStates.kt（骨架 / 空 / 错）、BrowseScreen.kt（薄组装，BrowseActions 十个方法签名不变）。文字规则全部留在 BrowseLabels.kt（20 条单测），条目辅助行与大小留在 FilePresentation.kt（29 条单测）——这样四个 Compose 文件只剩布局，门禁排除它们不会掩盖任何可测逻辑。
+
+### 截图验证（真实 CI 产物）
+
+UiPreviewActivity 扩到 11 个 case（browse / subdirectory / search / location_menu / overflow_menu / logout_confirm / dark / empty / loading / error / login），新增 scripts/verify-ui-cases.py 比对 build.yml 的 UI_SCREENSHOT_CASES 与 PreviewCaseHolder.ALL，防止两边清单漂移后只报「缺少有效截图」。
+
+11 张图在 build run 48709132508 的 artifact android-instrumented-test-reports 内 ui-screenshots/（**没有**独立的 ui-screenshots artifact），已逐张目视：顶栏「我的坚果云 ⌄ / 坚果云」；子目录「documents ⌄ / 坚果云 / 全部文件」；溢出菜单三项排序 + 刷新 + 退出登录；退出确认「退出登录？/ 退出后需要重新输入账号和密码。」；深色态整屏正常；320dp 下长文件名（项目预算-2026年度…）省略且时间与大小不挤。
+
+### CI 实测
+
+| workflow | 运行号 | 结论 | 关键数字 |
+|---|---|---|---|
+| build | 48709132508 | success | BUILD SUCCESSFUL；仪器 tests=42 failures=0 errors=0 skipped=0；11 张截图全部 >1000 B |
+| test | 48709132481 | success | JVM 156 条（含 BrowseLabelsTest 20 条、FilePresentationTest 29 条） |
+| quality-gate | 48711253126 | failure | android quality：crap: methods=417 over_threshold=2，NetdiskThemeKt.NetdiskTheme CRAP=42.00 (comp=6 cov=0.00) 与 preview.PreviewCaseHolder.topBarPreview CRAP=30.00 (comp=5 cov=0.00) |
+
+那次失败是两个真实问题，不是误报：NetdiskTheme 是 @Composable，宿主机覆盖率恒 0，而 Compose 展开让 comp=6，于是 CRAP=6²×1+6=42；topBarPreview 是 debug 源集里的 when 链，覆盖率同样 0。修法分别是「把选择逻辑抽成普通函数 colorSchemeFor(darkTheme) 并补单测，Composable 壳单独成 AppTheme.kt 后排除」与「when 链改成映射表查表」。
+
+### 仍未验证
+
+- 界面只在模拟器（320x640、无 GPU）渲染过，**未在真机目视核对**。
+- 下拉刷新手感、长列表滚动性能未评估。
+- 搜索与排序仍只作用于已加载条目（沿用既有行为，本次未扩大范围）。
+
+## 任务 B：会话持久化（2026-12-11，ADR-007）
+
+用户反馈：每次重开 App 都要重新输账号密码。目标是把「可重建会话的凭据」加密保存，冷启动时恢复，同时不触碰任何安全红线。设计与取舍见 docs/ADR/ADR-007-session-persistence.md。
+
+### Rust 侧
+
+- ProviderBackend 新增 export_session_secret / restore_session，默认实现返回 Unsupported（两个 Mock 必须显式拒绝，不能被上层当成「支持但没数据」）。
+- 坚果云实现：导出走 nutstore_resume::encode，恢复走 decode → NutstoreCredentials → load_state，**只发一次 getUserInfoV3、不重发登录**。
+- 字节格式 magic 8B "NDHRES01" + version 1B + count 1B + (len u32 + bytes)×4 + crc32 4B，上限 8 KiB，所有异常统一 InvalidArgument("会话恢复数据已损坏，无法恢复") 且不回显输入。CRC 只用于尽早拒绝明显损坏，安全边界靠 AES-GCM。
+
+### Kotlin 侧
+
+- SessionStore：save / exists / load / clear；KeystoreSessionStore 用 AES/GCM/NoPadding，密钥在 AndroidKeyStore（别名 netdiskhub-session-v1，不可导出），AAD = providerId，文件 filesDir/session/<sanitized(providerId)>.bin。
+- save 的 finally 里 blob.fill(0)；解密或标签校验失败按「本地不可恢复」处理；不新增依赖（只 javax.crypto + android.security.keystore）。
+- AppController：restoreNow() 只跑一次（restoreAttempted），**只做文件存在性判断**后把解密放进后台任务；generation: AtomicLong 隔离恢复与退出，退出后迟到的恢复结果被丢弃并 closeSession。
+- 错误分流：只有 AUTH_FAILED / INVALID_SESSION 清本地会话，其余（含 NETWORK）保留并给「重试」。
+
+### 测试
+
+| 层 | 用例 |
+|---|---|
+| Rust 单测 | nutstore_resume 10 条（往返、空 uid、magic/crc、截断、翻位、错 magic、未知版本、超长、尾巴垃圾、错误不回显） |
+| Rust 单测 | nutstore_backend 4 条（导出→恢复只多发 1 次请求、损坏不发请求、凭据被吊销、外来句柄不能导出） |
+| Kotlin JVM | SessionRestoreTest 11 条（恢复一次、无会话不解密、网络失败保留、认证失败清除、非认证失败保留、保存成功/失败提示、退出清空、恢复中退出丢弃迟到结果） |
+| 仪器 | SessionStoreTest 8 条（往返、磁盘无明文、篡改拒绝、截断拒绝、跨 Provider 拒绝、clear 幂等、路径穿越、缺失文件） |
+
+### 门禁维护
+
+quality-gate.yml 的 CRAP --exclude 只能排除「纯框架壳」：SessionRestoreKt（纯 @Composable）、KeystoreSessionStore（依赖 AndroidKeyStore，宿主机无法实例化，分流逻辑在 AppController 被覆盖）、AppThemeKt（纯 @Composable）。这条口径已写进 AGENTS.md 第 15 条：禁止为了数字变绿而排除含可测逻辑的文件、禁止拆空函数、禁止删断言或降阈值。
+
+### 仍未验证
+
+- 真实坚果云 token 被服务端接受与否（getUserInfoV3 是否足以作为存活判定）。
+- 真实设备上的 Keystore 行为（密钥被系统清除、锁屏方式变更等）。
+- 进程被系统杀死后是否能重新走 AppViewModel.init（只在模拟器上间接验证过）。
 ---
 ## 阶段 0：控制面与接口侦察
 

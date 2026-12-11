@@ -1,5 +1,6 @@
 package com.netdiskhub.app.ui
 
+import com.netdiskhub.app.data.SessionStore
 import com.netdiskhub.app.usecase.ErrorKind
 import com.netdiskhub.app.usecase.SessionHandle
 import com.netdiskhub.app.usecase.UseCaseResult
