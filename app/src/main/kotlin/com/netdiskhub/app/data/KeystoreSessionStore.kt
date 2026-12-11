@@ -29,16 +29,19 @@ class KeystoreSessionStore(
 ) : SessionStore {
 
     override fun save(providerId: String, blob: ByteArray): Boolean {
+        // 先拷一份再加密：调用方传进来的数组不能被就地抹掉，否则调用方拿到的
+        // 还是「有效字节」的假设会被悄悄破坏（登录成功后还要用它做别的事）。
+        val plain = blob.copyOf()
         val cipher = try {
             Cipher.getInstance(TRANSFORMATION)
         } catch (failure: Exception) {
-            blob.fill(0)
+            plain.fill(0)
             return false
         }
         return try {
             cipher.init(Cipher.ENCRYPT_MODE, secretKey())
             cipher.updateAAD(providerId.toByteArray(Charsets.UTF_8))
-            val body = cipher.doFinal(blob)
+            val body = cipher.doFinal(plain)
             val packed = ByteBuffer.allocate(cipher.iv.size + body.size)
                 .put(cipher.iv)
                 .put(body)
@@ -51,8 +54,8 @@ class KeystoreSessionStore(
             target(providerId).delete()
             false
         } finally {
-            // 明文字节用完立刻抹掉，缩短它在内存里的存活时间。
-            blob.fill(0)
+            // 明文副本用完立刻抹掉，缩短它在内存里的存活时间。
+            plain.fill(0)
         }
     }
 

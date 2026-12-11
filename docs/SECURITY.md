@@ -99,7 +99,7 @@ CRC 不是安全边界，只用于尽早拒绝明显损坏；防篡改靠 AES-GC
 | 认证标签 | 128 位，跟在密文尾部 |
 | AAD | providerId（把密文绑定到 Provider，跨 Provider 挪文件必然解密失败） |
 | 文件 | filesDir/session/<sanitized(providerId)>.bin |
-| 明文生命周期 | save 的 finally 里 blob.fill(0) |
+| 明文生命周期 | save 先 copyOf 出一份内部副本，finally 里抹掉副本；调用方的数组保持有效，避免被存储层悄悄清空 |
 
 不新增依赖：只用 javax.crypto 与 android.security.keystore，没有引入 androidx.security:security-crypto。
 

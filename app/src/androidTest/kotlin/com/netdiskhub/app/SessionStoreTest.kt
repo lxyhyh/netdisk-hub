@@ -105,8 +105,11 @@ class SessionStoreTest {
 
     @Test
     fun providerIdCannotEscapeTheDirectory() {
-        // providerId 来自内部常量，但仍然不允许拼出路径穿越。
-        assertEquals(".._.._etc", sanitized("../etc"))
+        // providerId 来自内部常量，但仍然不允许拼出路径穿越：
+        // 点号和斜杠都被替换掉，结果里不可能再出现路径分隔符或上级目录。
+        assertEquals("___etc", sanitized("../etc"))
+        assertFalse("文件名里不得出现路径分隔符", sanitized("../etc").contains('/'))
+        assertFalse("文件名里不得出现上级目录", sanitized("../etc").contains(".."))
     }
 
     @Test
