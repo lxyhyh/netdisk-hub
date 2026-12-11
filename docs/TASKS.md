@@ -1,6 +1,6 @@
 # 任务卡（TASKS）
 
-- 最后更新：2026-12-10（**Material 3 界面重做**：顶栏改 TopAppBar 与三个 IconButton，新增 21 个手绘 VectorDrawable，搜索改带图标的折叠搜索条，排序改 SegmentedButton，列表改 ListItem，补齐骨架 / 空态 / 错误态 / Snackbar / 下拉刷新，登录页独立成 LoginScreen；**未新增任何依赖**。`build` run 48449563562（仪器 42 条全过，6 张截图人工核对）与 `test` run 48449563527、`quality-gate` run 48446526368 均 success，真机未目视核对）<br>此前：2026-12-09（**固定签名 + 文件浏览界面重做**：APK 每次换证书导致覆盖安装被拒、只能卸载重装，已改用仓库 Secrets 里的固定密钥；目录页重做为面包屑 / 搜索 / 排序 / 类型徽标 / 空态与骨架屏，展示逻辑抽成纯函数。`build` / `test` / `quality-gate` 已在 CI 实跑全绿，真机未目视核对）<br>此前：2026-12-09（**T-206 代码落地**：公共运行环境与 Provider 专有画像分两层，`ClientEnv` 经 UniFFI 从 Android 传进 Rust；坚果云 UA / Accept-Language / machine_name / Authorization 全部改为按真实环境与官方协议生成，`android` / `netdiskhub` / `0.0.0` 三个占位值与固定机器标识已从生产路径删除；官方同款腾讯验证码 H5 已内嵌，ticket / randstr 交回原生登录。**CI 已全绿（build / test / rust / quality-gate），真实服务端仍未验证**）<br>此前：2026-11-30（**T-201b 完成**：生产 HTTP 传输层（ureq 3.5.2，ADR-006 已批准）已接入 `send_file` / `download_to`，仅 HTTPS、证书校验恒定开启、不跟随重定向、不使用环境代理、六段超时全配置、元数据体 8 MiB / 错误体 8 KiB 上限；回环 HTTPS 测试覆盖任务书第十项十点；Rust 172 条测试与 25 条仪器测试在 CI 全绿，CRAP 333 个函数 0 超标。**仍未发出任何真实坚果云请求**。<br>此前：2026-11-29（**T-201b 阶段三 / 四完成**：HTTP 传输层已改为流式接口（`send_file` / `download_to`），上传不再整文件进内存；坚果云已注册进 `provider_ids()` 与 `NetdiskClient::new`，构造与枚举不触网；生产 ureq 传输层仍待 ADR-006 批准，当前以 `UnavailableTransport` 占位并在登录时明确返回 `Network`。<br>此前：2026-11-29（**MVP 正式锁定**：T-005R 的 Go 判定获用户批准，MVP 锁定坚果云（第一家）+ 百度网盘（第二家），`docs/SCOPE.md` §4.1 已落定；百度登录路径按 A/B/C 分档校正——A 尚不具备完整独立实现条件、B 仍需攻关、C 为优先实现路径；新增 **T-201b 坚果云生产 HTTP 传输层**任务卡，ADR-006 提案待批准，未新增任何 HTTP 客户端依赖。<br>此前：2026-11-28（**T-003 / T-103 完成**：仪器测试在 CI 真实跑通 —— `build` run 46150707856 于 API 36 模拟器上 22 条用例全绿（T-003 十项 + T-103 十二项），APK 产物已下载核验；期间记录 android-37 镜像 RegionSampling 崩溃与三条测试自身缺陷的修复。<br>此前：2026-11-28（**T-101 / T-102 完成**：统一 Provider 接口（模型 / 认证输入 / 不透明会话 / 十类统一错误 / 九项操作 / UniFFI 句柄导出）与两个行为不同的 MockProvider 已落地，Rust 单元测试 12 个全绿（含同一套契约测试对两个实现各跑一遍），CI 新增 Rust 测试步骤且 Android 构建与双 ABI 检查未受影响。<br>此前：2026-11-28（**T-006 最终一致性校正完成**：`t_cuid`/`t_appname` 字段来源更正（索引 38/39 曾写反）、`i()` 已确认进入最终请求、`sf_zid` 七分支与 62 位常量已闭环、验证码 WebView 与坚果云 R27 统一口径并新增「A 密码路径同样存在 50052 挑战分支」；三路径档位不变（A 可行 / B 需攻关 / C 可行）；T-005 历史 No-Go 未改写、MVP 未锁定、未启动阶段 2。<br>此前：2026-11-28（**T-006 补充收口完成**：`libbaiduprotect_sec.so` 已闭环、短信发码已取证但 **B 路径降级为「需攻关」**、扫码 `hostDeviceId` 已闭环为「官方不生成」、`cuid` 官方算法已定位；百度整体仍判「原生登录可行」但成立路径收窄为 A/C；T-005 历史 No-Go 未改写、MVP 未锁定。<br>此前：2026-11-28（T-006 完成：百度改判「原生登录可行（静态可行，动态未验证）」，硬准入数量 1 → 2；T-005 的历史 No-Go 结论未改写、MVP 未锁定；此前 T-002c / T-002d / T-005 完成、T-002e 第 3 轮已归档）
+- 最后更新：2026-12-11（**任务 A 浏览页信息架构重做 + 任务 B 会话持久化**：浏览页拆成顶栏 / 列表 / 状态三块并补深浅色，搜索改为顶栏内临时态、排序与退出进溢出菜单、列表改 56dp 连续行；任务 B 按 ADR-007 落地 —— Rust 导出不透明会话字节，Kotlin 用 Android Keystore + AES-GCM 加密落盘，冷启动只发一次 getUserInfoV3 恢复、不重发登录，只有 AuthFailed / InvalidSession 才清本地会话。commit d8a77be：`build` run 48783642392（仪器 49 条全绿）、`test` run 48783637961（JVM 174 条）、`quality-gate` run 48785762542（Kotlin CRAP 455 方法 0 超标、Rust 235 条）均 success；**真机未目视核对界面，真实坚果云 token 恢复未验证**）<br>此前：2026-12-10（**Material 3 界面重做**：顶栏改 TopAppBar 与三个 IconButton，新增 21 个手绘 VectorDrawable，搜索改带图标的折叠搜索条，排序改 SegmentedButton，列表改 ListItem，补齐骨架 / 空态 / 错误态 / Snackbar / 下拉刷新，登录页独立成 LoginScreen；**未新增任何依赖**。`build` run 48449563562（仪器 42 条全过，6 张截图人工核对）与 `test` run 48449563527、`quality-gate` run 48446526368 均 success，真机未目视核对）<br>此前：2026-12-09（**固定签名 + 文件浏览界面重做**：APK 每次换证书导致覆盖安装被拒、只能卸载重装，已改用仓库 Secrets 里的固定密钥；目录页重做为面包屑 / 搜索 / 排序 / 类型徽标 / 空态与骨架屏，展示逻辑抽成纯函数。`build` / `test` / `quality-gate` 已在 CI 实跑全绿，真机未目视核对）<br>此前：2026-12-09（**T-206 代码落地**：公共运行环境与 Provider 专有画像分两层，`ClientEnv` 经 UniFFI 从 Android 传进 Rust；坚果云 UA / Accept-Language / machine_name / Authorization 全部改为按真实环境与官方协议生成，`android` / `netdiskhub` / `0.0.0` 三个占位值与固定机器标识已从生产路径删除；官方同款腾讯验证码 H5 已内嵌，ticket / randstr 交回原生登录。**CI 已全绿（build / test / rust / quality-gate），真实服务端仍未验证**）<br>此前：2026-11-30（**T-201b 完成**：生产 HTTP 传输层（ureq 3.5.2，ADR-006 已批准）已接入 `send_file` / `download_to`，仅 HTTPS、证书校验恒定开启、不跟随重定向、不使用环境代理、六段超时全配置、元数据体 8 MiB / 错误体 8 KiB 上限；回环 HTTPS 测试覆盖任务书第十项十点；Rust 172 条测试与 25 条仪器测试在 CI 全绿，CRAP 333 个函数 0 超标。**仍未发出任何真实坚果云请求**。<br>此前：2026-11-29（**T-201b 阶段三 / 四完成**：HTTP 传输层已改为流式接口（`send_file` / `download_to`），上传不再整文件进内存；坚果云已注册进 `provider_ids()` 与 `NetdiskClient::new`，构造与枚举不触网；生产 ureq 传输层仍待 ADR-006 批准，当前以 `UnavailableTransport` 占位并在登录时明确返回 `Network`。<br>此前：2026-11-29（**MVP 正式锁定**：T-005R 的 Go 判定获用户批准，MVP 锁定坚果云（第一家）+ 百度网盘（第二家），`docs/SCOPE.md` §4.1 已落定；百度登录路径按 A/B/C 分档校正——A 尚不具备完整独立实现条件、B 仍需攻关、C 为优先实现路径；新增 **T-201b 坚果云生产 HTTP 传输层**任务卡，ADR-006 提案待批准，未新增任何 HTTP 客户端依赖。<br>此前：2026-11-28（**T-003 / T-103 完成**：仪器测试在 CI 真实跑通 —— `build` run 46150707856 于 API 36 模拟器上 22 条用例全绿（T-003 十项 + T-103 十二项），APK 产物已下载核验；期间记录 android-37 镜像 RegionSampling 崩溃与三条测试自身缺陷的修复。<br>此前：2026-11-28（**T-101 / T-102 完成**：统一 Provider 接口（模型 / 认证输入 / 不透明会话 / 十类统一错误 / 九项操作 / UniFFI 句柄导出）与两个行为不同的 MockProvider 已落地，Rust 单元测试 12 个全绿（含同一套契约测试对两个实现各跑一遍），CI 新增 Rust 测试步骤且 Android 构建与双 ABI 检查未受影响。<br>此前：2026-11-28（**T-006 最终一致性校正完成**：`t_cuid`/`t_appname` 字段来源更正（索引 38/39 曾写反）、`i()` 已确认进入最终请求、`sf_zid` 七分支与 62 位常量已闭环、验证码 WebView 与坚果云 R27 统一口径并新增「A 密码路径同样存在 50052 挑战分支」；三路径档位不变（A 可行 / B 需攻关 / C 可行）；T-005 历史 No-Go 未改写、MVP 未锁定、未启动阶段 2。<br>此前：2026-11-28（**T-006 补充收口完成**：`libbaiduprotect_sec.so` 已闭环、短信发码已取证但 **B 路径降级为「需攻关」**、扫码 `hostDeviceId` 已闭环为「官方不生成」、`cuid` 官方算法已定位；百度整体仍判「原生登录可行」但成立路径收窄为 A/C；T-005 历史 No-Go 未改写、MVP 未锁定。<br>此前：2026-11-28（T-006 完成：百度改判「原生登录可行（静态可行，动态未验证）」，硬准入数量 1 → 2；T-005 的历史 No-Go 结论未改写、MVP 未锁定；此前 T-002c / T-002d / T-005 完成、T-002e 第 3 轮已归档）
 - 一个任务一节
 
 ## 编号索引
@@ -2604,6 +2604,8 @@ UiPreviewActivity 扩到 11 个 case（browse / subdirectory / search / location
 | test | 48709132481 | success | JVM 156 条（含 BrowseLabelsTest 20 条、FilePresentationTest 29 条） |
 | quality-gate | 48711253126 | failure | android quality：crap: methods=417 over_threshold=2，NetdiskThemeKt.NetdiskTheme CRAP=42.00 (comp=6 cov=0.00) 与 preview.PreviewCaseHolder.topBarPreview CRAP=30.00 (comp=5 cov=0.00) |
 
+本节记录的是任务 A 单独提交时的结果。**任务 A 与任务 B 合并后的最终 CI 见下文「最终 CI」一节**（commit d8a77be，build / test / quality-gate 三个 workflow 全绿）。
+
 那次失败是两个真实问题，不是误报：NetdiskTheme 是 @Composable，宿主机覆盖率恒 0，而 Compose 展开让 comp=6，于是 CRAP=6²×1+6=42；topBarPreview 是 debug 源集里的 when 链，覆盖率同样 0。修法分别是「把选择逻辑抽成普通函数 colorSchemeFor(darkTheme) 并补单测，Composable 壳单独成 AppTheme.kt 后排除」与「when 链改成映射表查表」。
 
 ### 仍未验证
@@ -2625,7 +2627,7 @@ UiPreviewActivity 扩到 11 个 case（browse / subdirectory / search / location
 ### Kotlin 侧
 
 - SessionStore：save / exists / load / clear；KeystoreSessionStore 用 AES/GCM/NoPadding，密钥在 AndroidKeyStore（别名 netdiskhub-session-v1，不可导出），AAD = providerId，文件 filesDir/session/<sanitized(providerId)>.bin。
-- save 的 finally 里 blob.fill(0)；解密或标签校验失败按「本地不可恢复」处理；不新增依赖（只 javax.crypto + android.security.keystore）。
+- save 先 blob.copyOf() 出一份内部副本，加密用它、finally 里抹掉副本；**不就地清空调用方的数组**（早先那版会清空，savedBlobComesBackUnchanged 直接炸在 expected:<0> but was:<7>）。解密或标签校验失败按「本地不可恢复」处理；不新增依赖（只 javax.crypto + android.security.keystore）。
 - AppController：restoreNow() 只跑一次（restoreAttempted），**只做文件存在性判断**后把解密放进后台任务；generation: AtomicLong 隔离恢复与退出，退出后迟到的恢复结果被丢弃并 closeSession。
 - 错误分流：只有 AUTH_FAILED / INVALID_SESSION 清本地会话，其余（含 NETWORK）保留并给「重试」。
 
@@ -2636,11 +2638,31 @@ UiPreviewActivity 扩到 11 个 case（browse / subdirectory / search / location
 | Rust 单测 | nutstore_resume 10 条（往返、空 uid、magic/crc、截断、翻位、错 magic、未知版本、超长、尾巴垃圾、错误不回显） |
 | Rust 单测 | nutstore_backend 4 条（导出→恢复只多发 1 次请求、损坏不发请求、凭据被吊销、外来句柄不能导出） |
 | Kotlin JVM | SessionRestoreTest 11 条（恢复一次、无会话不解密、网络失败保留、认证失败清除、非认证失败保留、保存成功/失败提示、退出清空、恢复中退出丢弃迟到结果） |
-| 仪器 | SessionStoreTest 8 条（往返、磁盘无明文、篡改拒绝、截断拒绝、跨 Provider 拒绝、clear 幂等、路径穿越、缺失文件） |
+| Kotlin JVM | SessionFileNameTest 4 条（原样保留、连字符下划线、路径分隔符与点号、非 ASCII 逐字符替换） |
+| 仪器 | SessionStoreTest 7 条（往返、磁盘无明文、篡改拒绝、截断拒绝、跨 Provider 拒绝、clear 幂等、缺失文件）——纯函数「文件名净化」的断言移到宿主机 JVM，不再占真机时间 |
 
 ### 门禁维护
 
 quality-gate.yml 的 CRAP --exclude 只能排除「纯框架壳」：SessionRestoreKt（纯 @Composable）、KeystoreSessionStore（依赖 AndroidKeyStore，宿主机无法实例化，分流逻辑在 AppController 被覆盖）、AppThemeKt（纯 @Composable）。这条口径已写进 AGENTS.md 第 15 条：禁止为了数字变绿而排除含可测逻辑的文件、禁止拆空函数、禁止删断言或降阈值。
+
+### 最终 CI（任务 A + 任务 B 合并，commit d8a77be）
+
+| workflow | 运行号 | 结论 | 关键数字 |
+|---|---|---|---|
+| build | 48783642392 | success | tests=49 failures=0 errors=0 skipped=0；日志原文「OK: 49 条用例全部通过，T-003 十项、T-103 十二项、T-202 八项、T-206 八项与 8 项会话存储用例均在真实设备上执行」；截图用例清单一致 11 项 |
+| test | 48783637961 | success | kotlin totals: tests=174 failures=0 errors=0 skipped=0 |
+| quality-gate | 48785762542 | success | android：lint exit=0、kotlin totals: tests=174、crap: methods=455 over_threshold=0；rust：suites=4 passed=235 failed=0 |
+
+这一批一共六轮真实 CI 失败，每一轮都改代码而不是放宽门禁：
+
+| run | 报错原文 | 修法 |
+|---|---|---|
+| 48769279914 | SessionStoreTest.kt:43 arrays first differed at element [1]; expected:<0> but was:<7> | 存储层的 finally { blob.fill(0) } 把调用方刚传进来的数组清空了；改成内部副本后再抹 |
+| 48769279914 | providerIdCannotEscapeTheDirectory 断言期望写成 .._.._etc | 实际替换结果是 ___etc；同时把这条纯函数断言整体移到 JVM |
+| 48777108418 | SessionFileNameKt.isSafeFileNameChar CRAP=12.01 (comp=12) | 一串或运算抬高圈复杂度；改成字符集合查表 |
+| 48778618185 | emptyAndUnicodeInputsStayInTheAsciiRange expected:<____> but was:<网盘盘> | 真实缺陷：Char.isLetterOrDigit() 对中文返回 true，文件名会落进 Unicode 归一化的坑；收窄为 ASCII 集合 |
+| 48780007323 | Initializer type mismatch: expected Set<Char>, actual Set<Comparable<Char & String> & Serializable> | 用 Char 区间加字符串再 toSet() 混了两种类型；改 buildSet 逐个 addAll 与 add |
+| 48781295366 | Unresolved reference sanitized（androidTest 5 处） | 函数搬到新文件后漏了 import，补回 |
 
 ### 仍未验证
 

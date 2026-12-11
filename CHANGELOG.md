@@ -43,7 +43,7 @@
 
 - 任务 A / 任务 B 是用户口头命名，未新增 T-1xx 编号。
 - 任务 A 的 `build` run 48709132508 与 `test` run 48709132481 为 success；quality-gate 48711253126 失败于两处 CRAP，已在后续提交修掉。
-- 任务 B 的 CI 结果以最终 commit 的 workflow 为准，归档时以真实运行号记录。
+- 任务 A 与任务 B 合并后的最终 CI 在 commit `d8a77be`：`build` run 48783642392（仪器 49 条全绿）、`test` run 48783637961（JVM 174 条）、`quality-gate` run 48785762542（Kotlin CRAP 455 方法 0 超标、Rust 235 条）三个 workflow 全绿。期间六轮真实失败都改在代码上：会话保存曾就地清空调用方数组（expected:0 but was:7）、文件名净化用 Char.isLetterOrDigit() 把中文留进了文件名、一串或运算把圈复杂度顶到 12。
 - 未在真机核对界面，未用真实账号验证 token 恢复。
 
 ### Material 3 界面重做（2026-12-10）
