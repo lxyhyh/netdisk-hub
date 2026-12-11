@@ -27,7 +27,7 @@ REQUIRED_CASES = [
     "plainProviderIdIsKeptAsIs",
     "dashesAndUnderscoresAreAllowed",
     "pathSeparatorsAndDotsBecomeUnderscores",
-    "emptyAndUnicodeInputsStayInTheAsciiRange",
+    "nonAsciiInputsAreReplacedByteByByte",
     "rootTitleUsesTheSpaceName",
     "titleFallsBackToTheProviderName",
     "emptyNamesProduceADefaultTitle",

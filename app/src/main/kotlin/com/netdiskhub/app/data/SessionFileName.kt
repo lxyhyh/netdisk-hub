@@ -8,4 +8,14 @@ package com.netdiskhub.app.data
  * 宿主机覆盖率拿不到（CRAP 会把未覆盖的分支算成风险）。
  */
 internal fun sanitized(providerId: String): String =
-    providerId.map { if (it.isLetterOrDigit() || it == '-' || it == '_') it else '_' }.joinToString("")
+    providerId.map { if (it.isSafeFileNameChar()) it else '_' }.joinToString("")
+
+/**
+ * 只接受 ASCII 字母数字与 `-` `_`。
+ *
+ * 不用 `Char.isLetterOrDigit()`：它对中文、全角字母、罗马数字都返回 true，
+ * 会让文件名落进 Unicode 归一化（NFC/NFD）的坑里 —— 同一 providerId 在不同
+ * 输入法下可能产生两个不同的文件名。providerId 本身都是 ASCII 常量，收窄没有代价。
+ */
+private fun Char.isSafeFileNameChar(): Boolean =
+    this in 'a'..'z' || this in 'A'..'Z' || this in '0'..'9' || this == '-' || this == '_'

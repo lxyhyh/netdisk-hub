@@ -26,8 +26,9 @@ class SessionFileNameTest {
     }
 
     @Test
-    fun emptyAndUnicodeInputsStayInTheAsciiRange() {
+    fun nonAsciiInputsAreReplacedByteByByte() {
         assertEquals("", sanitized(""))
-        assertEquals("____", sanitized("网盘盘"))
+        assertEquals("___", sanitized("网盘盘"))
+        assertEquals("a_b", sanitized("a网b"))
     }
 }
