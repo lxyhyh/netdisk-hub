@@ -218,6 +218,13 @@ class AppControllerTest {
         assertFalse(controller.state().canGoUp)
     }
 
+    /**
+     * 空间内刷新按第一页重新取。
+     *
+     * FakeGateway 没有空间概念，登录后自动进入它的根目录（T-208），
+     * 这里测的正是「刷新当前目录」这条原语义；虚拟根下的刷新由
+     * AppNavigationTest.refreshAtTheHubRootReloadsTheSpaces 覆盖。
+     */
     @Test
     fun refreshReloadsTheCurrentDirectoryFromTheFirstPage() = withController { controller, gateway ->
         login(controller)
@@ -382,11 +389,17 @@ class AppControllerTest {
         }
     }
 
+    /**
+     * 没有会话时刷新不发请求，并把原因写进 listError。
+     *
+     * 登录前停在虚拟根目录：虚拟根与空间内的刷新都必须给出可读的失败原因，
+     * 不能静默返回让界面停在一个没有解释的空列表上。
+     */
     @Test
     fun listingWithoutASessionFailsInsteadOfCallingTheGateway() = withController { controller, gateway ->
         controller.refresh()
         controller.awaitIdle()
-        assertFalse(gateway.calls.any { it.startsWith("listFiles") })
+        assertFalse(gateway.calls.any { it.startsWith("listFiles") }, gateway.calls.toString())
         assertEquals(messageFor(ErrorKind.INVALID_SESSION, ""), controller.state().listError)
     }
 
@@ -430,6 +443,12 @@ class AppControllerTest {
         assertTrue(gateway.calls.contains("selectSpace:space-1"), gateway.calls.toString())
     }
 
+    /**
+     * 点已经选中的空间：不重复切 sandbox，但必须真的进入它。
+     *
+     * 登录后 currentSpaceId 就是默认空间，若这里直接 return，用户点自己那个空间
+     * 会「点了没反应」——T-208 打回条件 1、2 正是这种形态。
+     */
     @Test
     fun selectingTheCurrentSpaceDoesNothing() = withController { controller, gateway ->
         gateway.spaces = listOf(
@@ -440,6 +459,8 @@ class AppControllerTest {
         controller.selectSpace("space-0")
         controller.awaitIdle()
         assertTrue(gateway.calls.none { it.startsWith("selectSpace") }, gateway.calls.toString())
+        assertEquals(NavState.SpaceRoot("space-0"), controller.state().nav)
+        assertTrue(gateway.calls.contains("listFiles:/:-"), gateway.calls.toString())
     }
 
     @Test
@@ -456,7 +477,9 @@ class AppControllerTest {
         controller.awaitIdle()
         val state = controller.state()
         assertEquals("space-0", state.currentSpaceId)
-        assertNotNull(state.listError)
+        // 「进入这个空间」没走成，是导航失败，不是某个目录加载失败：提示不能混用。
+        assertNotNull(state.navError)
+        assertEquals(NavState.HubRoot, state.nav)
     }
 
     @Test

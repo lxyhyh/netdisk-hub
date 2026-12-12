@@ -7,6 +7,7 @@ import com.netdiskhub.app.usecase.FilePage
 import com.netdiskhub.app.usecase.ProviderGateway
 import com.netdiskhub.app.usecase.ProviderSummary
 import com.netdiskhub.app.usecase.SessionHandle
+import com.netdiskhub.app.usecase.SpaceView
 import com.netdiskhub.app.usecase.UseCaseError
 import com.netdiskhub.app.usecase.UseCaseResult
 import com.netdiskhub.core.AuthInput
@@ -134,46 +135,136 @@ class AppController(
         }
     }
 
-    /** 刷新当前目录：清空列表后按第一页重新取。 */
+    /**
+     * 刷新当前位置。
+     *
+     * 虚拟根目录刷新的是空间列表（那里列的是空间，不是某个目录的内容）；
+     * 空间内刷新的是当前目录。两者都不改变导航态。
+     */
     fun refresh() {
+        if (state().nav is NavState.HubRoot) {
+            refreshSpaces()
+            return
+        }
         reload()
     }
 
-    /** 进入子目录。路径直接取自 [RemoteEntry.path]，不在 Kotlin 里拼远程路径。 */
+    /**
+     * 进入子目录。
+     *
+     * 路径直接取自 [RemoteEntry.path]，不在 Kotlin 里拼远程路径；
+     * 导航态同时前进到 [NavState.RemoteDirectory]，否则列表会停在上一层。
+     */
     fun enter(entry: RemoteEntry) {
         if (!entry.isDirectory) {
             return
         }
-        update { it.copy(trail = descending(it.trail, entry.path)) }
+        // 虚拟根目录列的是空间，不是目录内容：这里没有「子目录」可进。
+        // 空间条目走 [enterSpace]，不经过这里。
+        val spaceId = spaceIdOf(state().nav) ?: return
+        update {
+            val next = NavState.RemoteDirectory(spaceId, entry.path)
+            // 层级栈由导航态派生：两处各写一份迟早会分叉，位置菜单就会少一层祖先。
+            it.copy(trail = trailFor(next, it.trail), nav = next, navError = null)
+        }
         reload()
     }
 
-    /** 返回上一级。 */
+    /**
+     * 统一返回：目录 → 上一级；空间根目录 → 虚拟根目录；虚拟根目录 → 退出应用。
+     *
+     * 去哪一层由 [backTarget] 决定，这里不自己判层级。虚拟根目录下不改任何状态：
+     * 退出应用是界面的事（系统返回键），状态层只负责把三档语义表达清楚。
+     */
     fun up() {
-        update { it.copy(trail = ascending(it.trail)) }
-        reload()
-    }
-
-    /** 面包屑跳转到第 index 段；已在目标层时什么都不做，避免无谓刷新。 */
-    fun jumpTo(index: Int) {
-        val current = state()
-        val next = trailTo(current.trail, index)
-        if (next == current.trail) {
+        val target = backTarget(state().nav)
+        if (target !is BackTarget.Navigate) {
             return
         }
-        update { it.copy(trail = next) }
-        reload()
+        val next = target.navState
+        update {
+            it.copy(
+                nav = next,
+                currentSpaceId = spaceIdOf(next) ?: it.currentSpaceId,
+                trail = trailFor(next, it.trail),
+                query = if (next is NavState.HubRoot) "" else it.query,
+                navError = null,
+            )
+        }
+        reloadCurrentLocation()
+    }
+
+    /**
+     * 位置菜单跳转到第 index 段；已在目标层时什么都不做，避免无谓刷新。
+     *
+     * 层级栈是连续的一段，跳回根层就是跳回该空间根目录，跳到更浅的层就是那个目录。
+     */
+    fun jumpTo(index: Int) {
+        val current = state()
+        val targetTrail = trailTo(current.trail, index)
+        if (targetTrail == current.trail) {
+            return
+        }
+        update {
+            val reached = navStateForTrail(targetTrail, spaceIdOf(it.nav) ?: it.currentSpaceId)
+            if (reached == null) {
+                // 认不出目标属于哪个空间时不猜：宁可原地不动，也不把用户带到一个错的网盘位置。
+                it
+            } else {
+                it.copy(nav = reached, trail = trailFor(reached, it.trail), navError = null)
+            }
+        }
+        reloadCurrentLocation()
+    }
+
+    /**
+     * 进入某个空间的根目录（虚拟根目录里点空间条目）。
+     *
+     * 空间不是可切换的菜单项，而是统一文件树里的一层：进入后导航态是
+     * [NavState.SpaceRoot]，位置菜单只列「我的文件」+ 该空间根。
+     *
+     * 已经在同一个空间里（例如从空间内目录回到空间根）不需要再切一次空间，
+     * 否则会白跑一轮网络请求；只有真正换了空间才走 selectSpace。
+     */
+    fun enterSpace(spaceId: String) {
+        if (spaceId.isBlank() || !spaceIsKnown(spaceId)) {
+            update { it.copy(navError = UNKNOWN_SPACE) }
+            return
+        }
+        selectSpace(spaceId)
+    }
+
+    /**
+     * 回到虚拟根目录（空间根目录的返回箭头、位置菜单的「我的文件」都走这里）。
+     *
+     * 列表回到空间列表，搜索词清空：虚拟根目录没有搜索入口，留着只会让再次进入空间时
+     * 看到一个被过滤过的空列表。
+     */
+    fun goHubRoot() {
+        update {
+            it.copy(
+                nav = NavState.HubRoot,
+                trail = trailFor(NavState.HubRoot, it.trail),
+                query = "",
+                navError = null,
+            )
+        }
+        // 上一个目录的条目属于别的位置，留在状态里会被误读成虚拟根的数据。
+        clearListing()
     }
 
     /**
      * 切换空间（坚果云的 sandbox：个人 / 团队 / 共享）。
      *
+     * 保留给「进入空间」内部使用：它是 Provider 侧的 sandbox 切换，不是界面上的切换器。
      * 只有 selectSpace 成功后才把 currentSpaceId 改过去，失败时保持原空间并给出错误，
      * 避免界面显示的空间与实际列目录用的空间不一致。
      */
     fun selectSpace(spaceId: String) {
-        val snapshot = state()
-        if (snapshot.currentSpaceId == spaceId) {
+        if (currentSpaceAlreadySelected(spaceId)) {
+            // 登录后 currentSpaceId 已经是默认空间：用户点它时不该「点了没反应」，
+            // 这里只推进导航态并列目录，不再打一次 selectSpace。
+            moveToSpaceRoot(spaceId)
             return
         }
         val handle = synchronized(lock) { session }
@@ -187,13 +278,18 @@ class AppController(
     /** 继续加载下一页；游标与 hasMore 原样来自上页响应，不做猜测。 */
     fun loadMore() {
         val snapshot = state()
+        // 虚拟根目录列的是空间，没有分页；这里不替它请求目录内容。
+        if (snapshot.nav is NavState.HubRoot) {
+            return
+        }
         if (!snapshot.hasMore || snapshot.loadingMore) {
             return
         }
         val cursor = snapshot.nextCursor ?: return
         val handle = synchronized(lock) { session } ?: return
+        // 路径与 nav 同源，避免翻页时按 trail 取到一个已经过期的位置。
+        val path = providerPathOf(snapshot.nav) ?: return
         update { it.copy(loadingMore = true) }
-        val path = snapshot.currentPath
         submit { performLoad(handle, path, cursor) }
     }
 
@@ -414,6 +510,8 @@ class AppController(
             // 手动登录成功：作废此前所有在途的恢复结果。
             generation.incrementAndGet()
         }
+        // 登录成功（含会话恢复）一律停在虚拟根目录：首屏列的是空间，
+        // 用户点某个空间条目后才列该空间的内容（T-208 验收 1）。
         update {
             it.copy(
                 loginInProgress = false,
@@ -422,11 +520,17 @@ class AppController(
                 providerName = name,
                 password = "",
                 trail = rootTrail(),
+                nav = NavState.HubRoot,
+                query = "",
+                navError = null,
             )
         }
         formatSession(handle)
+        // 首屏只列空间，不预读任何目录：虚拟根目录不展示某个空间的内容，
+        // 提前拉一份只会在进入时再被丢掉，还多打一次网络请求。
+        // 先清残留再提任务：反过来的话后台任务可能先写进去，又被这里清掉。
+        clearListing()
         submit { performSpaces(handle) }
-        reload()
     }
 
     /**
@@ -453,24 +557,122 @@ class AppController(
     private fun performSpaces(handle: SessionHandle) {
         val listed = when (val result = gateway.spaces(handle)) {
             is UseCaseResult.Success -> result.value
-            is UseCaseResult.Failure -> return
+            is UseCaseResult.Failure -> {
+                // 列空间失败不把用户挡在门外：退回单空间行为，直接进它自己的根目录。
+                enterTheOnlySpaceIfStillAtHub(state().currentSpaceId)
+                return
+            }
         }
-        val entries = listed.map { SpaceEntry(it.id, it.name, it.isDefault) }
-        val fallback = entries.firstOrNull { it.isDefault }?.id ?: entries.firstOrNull()?.id
-        update { it.copy(spaces = entries, currentSpaceId = it.currentSpaceId ?: fallback) }
+        val entries = spaceEntriesOf(listed)
+        update { it.copy(spaces = entries, currentSpaceId = it.currentSpaceId ?: defaultSpaceIdOf(entries)) }
+        if (entries.isEmpty()) {
+            // Provider 没有空间概念（单空间 / 直连网盘）：虚拟根目录下没有任何可选的空间文件夹，
+            // 能进的只有它自己的根目录。让它停在空根目录就是死路，所以直接进去。
+            enterTheOnlySpaceIfStillAtHub(state().currentSpaceId)
+        }
     }
 
-    private fun performSelectSpace(handle: SessionHandle, spaceId: String) {
-        when (val result = gateway.selectSpace(handle, spaceId)) {
-            is UseCaseResult.Success -> {
-                update { it.copy(currentSpaceId = spaceId, trail = rootTrail()) }
-                reload()
+    /**
+     * 进入「唯一空间」的根目录。只从虚拟根目录出发，别的导航态一律不动。
+     *
+     * 空间 id 缺失时用 [SINGLE_SPACE_ID]：它不是网盘 id，只表示「这个 Provider 没有空间概念」，
+     * 列表与顶栏都不读它做空间区分（顶栏会退回网盘名）。
+     */
+    private fun enterTheOnlySpaceIfStillAtHub(spaceId: String?) {
+        var moved = false
+        update { current ->
+            if (current.nav !is NavState.HubRoot) {
+                current
+            } else {
+                moved = true
+                val next = NavState.SpaceRoot(spaceId ?: SINGLE_SPACE_ID)
+                current.copy(nav = next, trail = trailFor(next, current.trail), navError = null)
             }
-            is UseCaseResult.Failure -> update {
-                it.copy(listError = messageFor(result.error.kind, result.error.detail))
+        }
+        // 已经不在虚拟根目录时什么也不做：不然重复点同一条空间条目会白刷一次列表。
+        if (moved) {
+            reload()
+        }
+    }
+
+    private fun spaceEntriesOf(listed: List<SpaceView>): List<SpaceEntry> =
+        listed.map { SpaceEntry(it.id, it.name, it.isDefault) }
+
+    /** 首次登录时的默认空间：Provider 标记的默认空间优先，否则取第一个。 */
+    private fun defaultSpaceIdOf(entries: List<SpaceEntry>): String? =
+        entries.firstOrNull { it.isDefault }?.id ?: entries.firstOrNull()?.id
+
+    /**
+     * 重新读一次空间列表（虚拟根目录的刷新）。
+     *
+     * 只有会话在才发请求；失败提示走 [AppUiState.navError]，因为这一步失败的是
+     * 「虚拟根目录没能列出空间」，不是某个目录没能加载。
+     */
+    private fun refreshSpaces() {
+        val handle = synchronized(lock) { session }
+        if (handle == null) {
+            // 没有会话就没有空间可列；与列目录同一种提示，界面才知道该怎么办。
+            update { it.copy(listLoading = false, listError = sessionMissingMessage()) }
+            return
+        }
+        submit {
+            val listed = when (val result = gateway.spaces(handle)) {
+                is UseCaseResult.Success -> result.value
+                is UseCaseResult.Failure -> {
+                    update { it.copy(navError = messageFor(result.error.kind, result.error.detail)) }
+                    return@submit
+                }
+            }
+            val entries = spaceEntriesOf(listed)
+            update { current ->
+                current.copy(
+                    spaces = entries,
+                    currentSpaceId = current.currentSpaceId ?: defaultSpaceIdOf(entries),
+                    navError = null,
+                )
             }
         }
     }
+
+    /**
+     * 推进到该空间根目录。
+     *
+     * 两种情况都会走到这里：本来就在这个空间（不必再切一次 sandbox），
+     * 或者 selectSpace 刚刚成功。导航态、层级栈、列表三者一起改，不留中间态。
+     */
+    private fun moveToSpaceRoot(spaceId: String) {
+        update {
+            val next = NavState.SpaceRoot(spaceId)
+            it.copy(
+                currentSpaceId = spaceId,
+                nav = next,
+                trail = trailFor(next, it.trail),
+                navError = null,
+            )
+        }
+        reload()
+    }
+
+    /**
+     * 切换 Provider 侧的 sandbox，成功后把导航态推进到该空间根目录。
+     *
+     * 失败写 [AppUiState.navError] 而不是 listError：没走成的是「进入这个空间」这一步，
+     * 不是「某个目录没能加载」。两种提示在界面上是两种形态，不能混用。
+     */
+    private fun performSelectSpace(handle: SessionHandle, spaceId: String) {
+        when (val result = gateway.selectSpace(handle, spaceId)) {
+            is UseCaseResult.Success -> moveToSpaceRoot(spaceId)
+            is UseCaseResult.Failure -> update {
+                it.copy(navError = messageFor(result.error.kind, result.error.detail))
+            }
+        }
+    }
+
+    /** 空间 id 是否来自 Provider 列出的空间：不认识的 id 不进入，避免伪造远程位置。 */
+    private fun spaceIsKnown(spaceId: String): Boolean = state().spaces.any { it.id == spaceId }
+
+    /** 当前会话已经切到这个空间了吗；只有「是」才省掉 selectSpace。 */
+    private fun currentSpaceAlreadySelected(spaceId: String): Boolean = state().currentSpaceId == spaceId
 
     private fun onLoginFailure(error: UseCaseError) {
         update {
@@ -494,8 +696,27 @@ class AppController(
         return (result as? UseCaseResult.Success)?.value ?: emptyList()
     }
 
+    /**
+     * 重新加载当前导航态对应的目录内容。
+     *
+     * 路径一律从导航态取（[providerPathOf]），不再从 trail 取：导航态是「我在哪」的唯一来源。
+     * 虚拟根目录没有目录内容可列，调用方应走 [reloadCurrentLocation]。
+     */
     private fun reload() {
-        val snapshot = state()
+        val path = providerPathOf(state().nav) ?: ROOT_PATH
+        reloadPath(path)
+    }
+
+    /** 导航态变化后重新取数据：虚拟根目录只清列表，其余按新位置列目录。 */
+    private fun reloadCurrentLocation() {
+        if (state().nav is NavState.HubRoot) {
+            clearListing()
+            return
+        }
+        reload()
+    }
+
+    private fun reloadPath(path: String) {
         val handle = synchronized(lock) { session }
         if (handle == null) {
             update { it.copy(listLoading = false, listError = sessionMissingMessage()) }
@@ -510,8 +731,19 @@ class AppController(
                 listError = null,
             )
         }
-        val path = snapshot.currentPath
         submit { performLoad(handle, path, null) }
+    }
+
+    /** 回到虚拟根目录时清掉上一个目录的残留：它属于别的位置，不该在这里被读到。 */
+    private fun clearListing() = update {
+        it.copy(
+            entries = emptyList(),
+            nextCursor = null,
+            hasMore = false,
+            loadingMore = false,
+            listLoading = false,
+            listError = null,
+        )
     }
 
     private fun performLoad(handle: SessionHandle, path: String, cursor: String?) {
@@ -591,6 +823,15 @@ class AppController(
     }
 
     companion object {
+        const val UNKNOWN_SPACE: String = "这个空间已经不在账号里，返回后刷新再试"
+
+        /**
+         * 「Provider 没有空间概念」时使用的空间 id。
+         *
+         * 它不对应任何网盘 id，也不会发给 Provider：只让导航态能表达
+         * 「这个网盘只有一个根目录」。顶栏与列表都不会把它当成真实空间名。
+         */
+        const val SINGLE_SPACE_ID: String = "self"
         const val SAVE_TARGET_UNAVAILABLE: String = "无法写入所选位置，请换一个目录重试"
         const val SAVE_COPY_FAILED: String = "保存到所选位置失败："
         const val NOT_SAVED: String = "登录成功，但这台设备没能保存登录状态，下次打开还要重新登录"

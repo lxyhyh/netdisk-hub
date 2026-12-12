@@ -59,12 +59,16 @@ enum class TopBarPreview {
 }
 
 /**
- * 唯一的顶栏。
+ * 唯一的顶栏，也是唯一的位置表达。
  *
  * 三件事都收在这一条里，不再往下堆控件：
- * 1. 位置 —— 主行是当前目录（根目录下是空间名），副行是「网盘 / 上级目录」；点标题弹出位置菜单。
+ * 1. 位置 —— 主行是当前目录（虚拟根目录下是「我的文件」），副行是它的祖先路径。
+ *    点标题弹出位置菜单，里面只有「我的文件」+ 各级祖先，没有空间小节。
  * 2. 搜索 —— 点放大镜后同一条顶栏变成输入态，退出即恢复，不另建第二条栏。
+ *    虚拟根目录没有搜索入口：当前没有任何 Provider 支持跨空间搜索。
  * 3. 辅助操作 —— 排序、刷新、退出全部收进溢出菜单，不与位置信息抢注意力。
+ *
+ * 空间不再有下拉或切换器：它是虚拟根目录下的文件夹条目（docs/design/UI_DIRECTION.md 3.1）。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -73,14 +77,29 @@ fun BrowseTopBar(
     actions: BrowseActions,
     preview: TopBarPreview = TopBarPreview.NONE,
 ) {
-    var searchActive by rememberSaveable { mutableStateOf(preview == TopBarPreview.SEARCH) }
+    // 虚拟根目录没有搜索入口，因此搜索态在这里恒为关：从空间内退出搜索再回根目录时，
+    // 残留的 searchActive 不会把根目录顶栏变成输入框。
+    val searchAvailable = canSearch(state.nav)
+    var searchActive by rememberSaveable { mutableStateOf(preview == TopBarPreview.SEARCH && searchAvailable) }
+    val searching = searchActive && searchAvailable
+    // 从空间内带着搜索态回到虚拟根目录时，把搜索态一并收起来：根目录没有搜索入口，
+    // 下次进入空间从干净的浏览态开始，不会突然弹出输入框。
+    LaunchedEffect(searchAvailable) {
+        if (!searchAvailable) {
+            searchActive = false
+            // 搜索词也要清掉：根目录不显示匹配数，留着只会让进入空间后看到一个空列表。
+            if (state.query.isNotEmpty()) {
+                actions.clearQuery()
+            }
+        }
+    }
     var locationOpen by remember { mutableStateOf(preview == TopBarPreview.LOCATION_MENU) }
     var overflowOpen by remember { mutableStateOf(preview == TopBarPreview.OVERFLOW_MENU) }
     var confirmLogout by remember { mutableStateOf(preview == TopBarPreview.LOGOUT_CONFIRM) }
 
     TopAppBar(
         title = {
-            if (searchActive) {
+            if (searching) {
                 SearchInput(state = state, actions = actions)
             } else {
                 LocationTitle(
@@ -92,29 +111,29 @@ fun BrowseTopBar(
             }
         },
         navigationIcon = {
-            if (searchActive) {
+            if (searching) {
                 IconButton(onClick = {
                     actions.clearQuery()
                     searchActive = false
                 }) {
                     Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = closeSearchLabel())
                 }
-            } else if (state.canGoUp) {
-                IconButton(onClick = actions::back) {
-                    Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "返回上一级")
-                }
+            } else {
+                BackAction(state = state, actions = actions)
             }
         },
         actions = {
-            if (searchActive) {
+            if (searching) {
                 if (state.searching) {
                     IconButton(onClick = actions::clearQuery) {
                         Icon(painterResource(R.drawable.ic_close), contentDescription = "清除搜索")
                     }
                 }
             } else {
-                IconButton(onClick = { searchActive = true }) {
-                    Icon(painterResource(R.drawable.ic_search), contentDescription = searchActionLabel())
+                if (searchAvailable) {
+                    IconButton(onClick = { searchActive = true }) {
+                        Icon(painterResource(R.drawable.ic_search), contentDescription = searchActionLabel())
+                    }
                 }
                 OverflowActions(
                     state = state,
@@ -146,7 +165,36 @@ fun BrowseTopBar(
     }
 }
 
-/** 位置标题：两行文字，点开是「空间 + 上级路径」的位置菜单。 */
+/**
+ * 返回箭头。
+ *
+ * 去向由 [backTarget] 决定，界面不自己判层级：
+ * - 空间内目录 → 上一级目录（[BrowseActions.back]）；
+ * - 空间根目录 → 虚拟根目录（[BrowseActions.goHubRoot]）；
+ * - 虚拟根目录 → 无处可返，不画箭头（退出应用交给系统返回键）。
+ */
+@Composable
+private fun BackAction(state: AppUiState, actions: BrowseActions) {
+    when (val target = backTarget(state.nav)) {
+        BackTarget.ExitApp -> Unit
+        is BackTarget.Navigate -> IconButton(
+            onClick = {
+                if (target.navState is NavState.HubRoot) {
+                    actions.goHubRoot()
+                } else {
+                    actions.back()
+                }
+            },
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_arrow_back),
+                contentDescription = backActionLabel(state.nav),
+            )
+        }
+    }
+}
+
+/** 位置标题：两行文字，点开是只含祖先层级的位置菜单。 */
 @Composable
 private fun LocationTitle(
     state: AppUiState,
@@ -154,32 +202,36 @@ private fun LocationTitle(
     onExpandedChange: (Boolean) -> Unit,
     actions: BrowseActions,
 ) {
-    val spaceName = currentSpaceName(state.spaces, state.currentSpaceId)
+    val location = locationText(state)
+    val items = locationMenuItems(state)
+    // 虚拟根目录没有更上层：不弹菜单，也不画尾部小三角，避免暗示「还能往上」。
+    val expandable = items.isNotEmpty()
     Box {
         Column(
             modifier = Modifier
-                .clickable { onExpandedChange(true) }
+                .clickable(enabled = expandable) { onExpandedChange(true) }
                 .padding(vertical = 4.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = browserTitle(state.providerName, spaceName, state.trail),
+                    text = location.title,
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                Icon(
-                    painter = painterResource(R.drawable.ic_expand_more),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
+                if (expandable) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_expand_more),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
-            val location = browserLocation(state.providerName, spaceName, state.trail)
-            if (location.isNotEmpty()) {
+            if (location.subtitle.isNotEmpty()) {
                 Text(
-                    text = location,
+                    text = location.subtitle,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -188,67 +240,44 @@ private fun LocationTitle(
             }
         }
         LocationMenu(
-            state = state,
-            expanded = expanded,
+            items = items,
+            expanded = expanded && expandable,
             onDismissRequest = { onExpandedChange(false) },
             actions = actions,
         )
     }
 }
 
-/** 位置菜单：上面是可切换的空间，下面是可跳回的上级目录。 */
+/**
+ * 位置菜单：只做分层跳转。
+ *
+ * 内容由 [locationMenuItems] 给出（「我的文件」+ 各级祖先，当前目录不列），
+ * 空间不再是这里的菜单项——它是虚拟根目录下的文件夹条目。
+ */
 @Composable
 private fun LocationMenu(
-    state: AppUiState,
+    items: List<LocationMenuItem>,
     expanded: Boolean,
     onDismissRequest: () -> Unit,
     actions: BrowseActions,
 ) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismissRequest) {
-        if (state.spaces.size > 1) {
-            MenuSectionLabel("空间")
-            state.spaces.forEach { space ->
-                DropdownMenuItem(
-                    text = { Text(spaceMenuLabel(space)) },
-                    trailingIcon = {
-                        if (space.id == state.currentSpaceId) {
-                            Icon(painterResource(R.drawable.ic_check), contentDescription = null)
-                        }
-                    },
-                    onClick = {
-                        onDismissRequest()
-                        actions.selectSpace(space.id)
-                    },
-                )
-            }
-            if (state.trail.size > 1) {
-                HorizontalDivider()
-            }
-        }
-        if (state.trail.size > 1) {
+        if (items.isNotEmpty()) {
             MenuSectionLabel("位置")
-            state.trail.forEachIndexed { index, path ->
-                val last = index == state.trail.lastIndex
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = breadcrumbLabel(path, isRoot = index == 0),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                    enabled = !last,
-                    trailingIcon = {
-                        if (last) {
-                            Icon(painterResource(R.drawable.ic_check), contentDescription = null)
-                        }
-                    },
-                    onClick = {
-                        onDismissRequest()
-                        actions.jumpTo(index)
-                    },
-                )
-            }
+        }
+        items.forEach { item ->
+            DropdownMenuItem(
+                text = {
+                    Text(text = item.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                },
+                onClick = {
+                    onDismissRequest()
+                    when (val target = item.target) {
+                        LocationTarget.HubRoot -> actions.goHubRoot()
+                        is LocationTarget.Ancestor -> actions.jumpTo(target.index)
+                    }
+                },
+            )
         }
     }
 }

@@ -228,3 +228,91 @@ fun sortLabel(option: SortOption): String {
         SortOption.MODIFIED -> "时间"
     }
 }
+
+/**
+ * 统一文件树的远端条目转回界面条目。
+ *
+ * 用于把行渲染交给已有的纯函数（[metaLine] / [sizeLabel] / [kindOf]），
+ * 不引入第二套展示规则。只搬运字段，path 原样来自 Provider。
+ */
+fun RemoteDirectoryEntry.asRemoteEntry(): RemoteEntry = RemoteEntry(
+    name = name,
+    path = path,
+    isDirectory = isDirectory,
+    sizeBytes = sizeBytes,
+    modifiedMs = modifiedMs,
+)
+
+/**
+ * 统一文件树一行需要的全部文字与判定结果。
+ *
+ * 空间条目与远端条目共用同一套行结构，差异只在文字：空间条目带「（默认）」标记，
+ * 且没有大小与时间可显示。
+ */
+data class HubRow(
+    val label: String,
+    val isDirectory: Boolean,
+    val meta: String,
+    val size: String,
+)
+
+/** 列表项的稳定身份：空间用 id，远端条目用 Provider 返回的 path，两者不共用命名空间。 */
+fun entryKey(entry: HubEntry): String = when (entry) {
+    is SpaceEntry -> "space:" + entry.id
+    is RemoteDirectoryEntry -> "remote:" + entry.path
+}
+
+/** 这一行对应的远端路径；空间条目是展示层虚构节点，没有远端路径。 */
+fun entryPathOf(entry: HubEntry): String? = when (entry) {
+    is SpaceEntry -> null
+    is RemoteDirectoryEntry -> entry.path
+}
+
+/**
+ * 点一个条目之后要做什么。
+ *
+ * 用类型把「进入空间 / 打开远端条目」分开，界面只做一次分派，不判断名称或图标：
+ * 空间条目只出现在虚拟根目录，唯一去向是进入该空间；远端目录进入下一层、
+ * 远端文件交给外层执行下载（docs/design/UI_DIRECTION.md 3.3）。
+ */
+sealed interface EntryIntent {
+
+    /** 进入某个空间的根目录。 */
+    data class EnterSpace(val spaceId: String) : EntryIntent
+
+    /** 打开远端条目：目录进下一层，文件执行主操作。 */
+    data class OpenRemote(val entry: RemoteEntry) : EntryIntent
+}
+
+/** 点击条目的去向，纯函数。 */
+fun entryIntentOf(entry: HubEntry): EntryIntent = when (entry) {
+    is SpaceEntry -> EntryIntent.EnterSpace(entry.id)
+    is RemoteDirectoryEntry -> EntryIntent.OpenRemote(entry.asRemoteEntry())
+}
+
+/**
+ * 一个 [HubEntry] 在列表里怎么显示。
+ *
+ * 规则：
+ * - 空间条目（[SpaceEntry]）：文件夹外观，名称走 [hubEntryLabel]，没有大小与时间；
+ * - 远端条目：沿用 [metaLine] / [sizeLabel]，不另写一套展示规则。
+ *
+ * 全部是纯函数，界面上不留任何「这是不是目录」的分支。
+ */
+fun hubRowOf(entry: HubEntry, busy: Boolean): HubRow = when (entry) {
+    is SpaceEntry -> HubRow(
+        label = hubEntryLabel(entry),
+        isDirectory = true,
+        meta = "",
+        size = "",
+    )
+    is RemoteDirectoryEntry -> {
+        val remote = entry.asRemoteEntry()
+        HubRow(
+            label = entry.name,
+            isDirectory = entry.isDirectory,
+            meta = metaLine(remote, busy),
+            size = sizeLabel(remote),
+        )
+    }
+}

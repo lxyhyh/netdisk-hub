@@ -31,17 +31,20 @@ import com.netdiskhub.app.ui.icons.fileKindIcon
 /**
  * 文件列表。
  *
- * 一行就是一条文件记录：左侧类型图标（24dp，没有彩色底座），中间文件名（主信息），
- * 右侧大小（辅助信息）。修改时间放在文件名下面一行，取不到就整行省略。
- * 目录与文件用同一套行结构，不分成两种视觉；行间不画分隔线，靠行高与留白区分。
+ * 一行就是统一文件树里的一个条目：左侧类型图标（24dp，没有彩色底座），中间名称
+ * （主信息），右侧大小或箭头（辅助信息），修改时间放在名称下面一行，取不到就整行省略。
+ *
+ * 虚拟根目录的空间条目（[SpaceEntry]）与远端目录 / 文件（[RemoteDirectoryEntry]）
+ * 共用同一套行结构、行高与间距：外观都是文件夹或文件，权限差别由类型决定
+ * （docs/design/UI_DIRECTION.md 3.3），不靠图标或名称推断。行间不画分隔线。
  */
 @Composable
 fun BrowseList(
-    entries: List<RemoteEntry>,
+    entries: List<HubEntry>,
     downloadingPath: String?,
     hasMore: Boolean,
     loadingMore: Boolean,
-    onOpen: (RemoteEntry) -> Unit,
+    onOpen: (HubEntry) -> Unit,
     onLoadMore: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -62,12 +65,9 @@ fun BrowseList(
             }
     }
     LazyColumn(modifier = modifier.fillMaxWidth(), state = listState) {
-        items(entries, key = { it.path }) { entry ->
-            EntryRow(
-                entry = entry,
-                busy = downloadingPath != null && downloadingPath == entry.path,
-                onClick = { onOpen(entry) },
-            )
+        items(entries, key = { entryKey(it) }) { entry ->
+            val busy = downloadingPath != null && downloadingPath == entryPathOf(entry)
+            EntryRow(row = hubRowOf(entry, busy), busy = busy, onClick = { onOpen(entry) })
         }
         if (hasMore) {
             item(key = "load-more") {
@@ -78,9 +78,7 @@ fun BrowseList(
 }
 
 @Composable
-private fun EntryRow(entry: RemoteEntry, busy: Boolean, onClick: () -> Unit) {
-    val meta = metaLine(entry, busy)
-    val size = sizeLabel(entry)
+private fun EntryRow(row: HubRow, busy: Boolean, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -91,22 +89,22 @@ private fun EntryRow(entry: RemoteEntry, busy: Boolean, onClick: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Icon(
-            painter = painterResource(fileKindIcon(kindOf(entry.name, entry.isDirectory))),
+            painter = painterResource(fileKindIcon(kindOf(row.label, row.isDirectory))),
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(24.dp),
         )
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = entry.name,
+                text = row.label,
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (meta.isNotEmpty()) {
+            if (row.meta.isNotEmpty()) {
                 Text(
-                    text = meta,
+                    text = row.meta,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -116,14 +114,14 @@ private fun EntryRow(entry: RemoteEntry, busy: Boolean, onClick: () -> Unit) {
         }
         when {
             busy -> CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-            entry.isDirectory -> Icon(
+            row.isDirectory -> Icon(
                 painter = painterResource(R.drawable.ic_chevron_right),
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp),
             )
-            size.isNotEmpty() -> Text(
-                text = size,
+            row.size.isNotEmpty() -> Text(
+                text = row.size,
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

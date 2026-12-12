@@ -49,15 +49,33 @@ MVP 冻结的是**能力清单**，不是界面完成度。判断某项功能「
 | 界面已开放 | `ProviderGateway` 暴露且界面有真实入口 | 是 |
 | 已验收 | CI 实测通过且用户真机确认可用 | 是，且可写「已完成」 |
 
-当前（2026-12-11）界面已开放 5 项：列 Provider、开/关会话、列目录、下载。
-`upload` / `remove` / `rename` / `mkdir` / `stat` / `quota` 属「协议已实现、界面未开放」。
+当前（2026-12-12）`ProviderGateway` 共暴露 **10 个方法，10 个都有真实界面入口**
+（逐条核对 `app/src/main/kotlin/com/netdiskhub/app/usecase/ProviderGateway.kt:15-65`
+与 `app/src/main/kotlin/com/netdiskhub/app/ui/AppController.kt` 的调用点）：
+
+| 档 | 方法 | 界面入口 |
+|---|---|---|
+| 界面已开放 | `providers` | 登录页网盘名（由 `AppController` 读取） |
+| 界面已开放 | `openSession` | 登录页「登 录」 |
+| 界面已开放 | `openSessionWithChallenge` | 人机验证面板提交后继续登录 |
+| 界面已开放 | `resumeBlob` | 登录成功后写加密会话（ADR-007） |
+| 界面已开放 | `restoreSession` | 冷启动自动恢复（ADR-007） |
+| 界面已开放 | `closeSession` | 退出登录 / 恢复失败时释放会话 |
+| 界面已开放 | `spaces` | 虚拟根目录列出全部空间 |
+| 界面已开放 | `selectSpace` | 点虚拟根目录里的空间条目进入 |
+| 界面已开放 | `listFiles` | 目录列表（含分页与刷新） |
+| 界面已开放 | `download` | 条目下载到 SAF 目标 |
+
+`upload` / `remove` / `rename` / `mkdir` / `stat` / `quota` 在 Rust Provider 里已实现，
+但 `ProviderGateway` **没有暴露**，因此属「协议已实现、界面未开放」。
+网关之外的能力不得在界面上画出任何控件（含灰按钮与占位提示）。
 
 两条强制规则：
 
 1. **不得为了界面看起来完整而显示未开放的操作为可用控件**（灰按钮、点击无响应、
    占位提示都算伪装）。界面上只出现已开放的操作。
-2. **不得因为 UI 重做漏掉已开放的能力**。界面重构必须保持当前 5 项操作全部可达；
-   扩大可达面按次单独验收（一次只扩一个操作）。
+2. **不得因为 UI 重做漏掉已开放的能力**。界面重构必须保持上表 10 个方法全部可达；
+   扩大可达面按次单独验收（一次只扩一个操作），且必须先扩 `ProviderGateway`。
 
 ### 4.1 MVP 网盘锁定（2026-11-29 用户批准）
 

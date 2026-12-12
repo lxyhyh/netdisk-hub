@@ -1,11 +1,16 @@
 package com.netdiskhub.app.ui
 
-/** 界面上的一个空间选项。id 只在本会话内有效。 */
+/**
+ * 界面上的一个空间选项。id 只在本会话内有效。
+ *
+ * 它同时是统一文件树里的一个条目（[HubEntry]）：虚拟根目录把空间当文件夹条目列出，
+ * 但类型上与真实远端目录（[RemoteDirectoryEntry]）严格分开，可用操作也只有「进入」。
+ */
 data class SpaceEntry(
     val id: String,
     val name: String,
     val isDefault: Boolean,
-)
+) : HubEntry
 
 /** 一次性的用户提示。kind 决定界面用普通还是错误样式呈现。 */
 data class UiNotice(
@@ -47,7 +52,7 @@ data class AppUiState(
     val spaces: List<SpaceEntry> = emptyList(),
     /** 当前浏览的空间 id；只有会话内序号，不是网盘真实 id。 */
     val currentSpaceId: String? = null,
-    /** 搜索框里的文本；只过滤当前已加载的条目，不触发网络请求。 */
+    /** 搜索框里的文本；只过滤当前已加载的条目，不触发网络请求。虚拟根目录下无搜索入口。 */
     val query: String = "",
     /** 排序维度；目录块永远排在文件块之前。 */
     val sortOption: SortOption = SortOption.NAME,
@@ -57,6 +62,15 @@ data class AppUiState(
     val restoringSession: Boolean = false,
     /** 恢复失败的提示；与 loginError 分开，因为恢复失败仍要留在登录页可手动登录。 */
     val restoreError: String? = null,
+    /**
+     * 当前导航态：虚拟根目录 / 空间根目录 / 空间内目录。
+     *
+     * 唯一的「我在哪」；[trail] 与 [currentSpaceId] 在重构完成后由它派生。
+     * 界面据此决定列表内容、返回目标与搜索入口，不自己再判层级。
+     */
+    val nav: NavState = NavState.HubRoot,
+    /** 导航失败（例如进入空间根目录时列目录失败）的提示；与 [listError] 分开，避免互相覆盖。 */
+    val navError: String? = null,
 ) {
     /** 过滤 + 排序后真正展示的条目。原始 entries 保持不变，清空搜索后立刻恢复。 */
     val visibleEntries: List<RemoteEntry>
@@ -69,4 +83,23 @@ data class AppUiState(
 
     /** 是否还能返回上级。 */
     val canGoUp: Boolean get() = trail.size > 1
+
+    /**
+     * 当前导航态下要展示的条目。
+     *
+     * - 虚拟根目录：全部空间，按 Provider 返回的顺序原样列出，不排序、不过滤
+     *   （根目录没有搜索入口，见 [canSearch]）。
+     * - 空间根目录 / 空间内目录：当前目录里过滤 + 排序后的远端条目，补上所属空间。
+     *
+     * 界面只渲染这个列表，不自己判层级，也不自己拼条目类型。
+     */
+    val navEntries: List<HubEntry>
+        get() = when (val current = nav) {
+            NavState.HubRoot -> spaces
+            is NavState.SpaceRoot -> remoteEntriesOf(current.spaceId)
+            is NavState.RemoteDirectory -> remoteEntriesOf(current.spaceId)
+        }
+
+    private fun remoteEntriesOf(spaceId: String): List<HubEntry> =
+        visibleEntries.map { it.asRemoteDirectoryEntry(spaceId) }
 }

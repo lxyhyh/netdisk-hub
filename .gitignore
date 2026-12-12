@@ -44,3 +44,6 @@ ci-tool-probe/**/build/
 # 交接文档：只给本机接手者看，不进仓库
 # （内容含开发机环境细节与本机路径，属于一次性交接材料，不作为仓库文档维护）
 docs/HANDOVER.md
+
+# AgentTeams 团队运行状态（本机协作产物，含成员会话与邮箱，不进仓库）
+.agent-teams/

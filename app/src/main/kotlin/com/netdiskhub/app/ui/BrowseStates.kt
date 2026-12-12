@@ -25,9 +25,11 @@ import androidx.compose.ui.unit.dp
 import com.netdiskhub.app.R
 
 /**
- * 列表的三种非数据态（加载 / 空 / 错误）。
+ * 列表的三种非数据态（加载 / 空 / 错误）与导航失败提示条。
  *
- * 三者都与列表共用同一套外边距，视觉上属于同一个页面，而不是浮在页面上的提示框。
+ * 四者都与列表共用同一套外边距，视觉上属于同一个页面，而不是浮在页面上的提示框；
+ * 顶栏在 Scaffold 里，这四者都不覆盖它，所以任何状态下用户都能看见「我在哪」、
+ * 也都能返回上一级（docs/design/UI_DIRECTION.md 3.8）。
  */
 
 @Composable
@@ -69,12 +71,18 @@ private fun SkeletonBox(width: androidx.compose.ui.unit.Dp, height: androidx.com
     ) {}
 }
 
+/**
+ * 空态。
+ *
+ * 标题由 [emptyTitle] 按导航态给：虚拟根目录「没有空间」与目录内「没有文件」
+ * 是两件不同的事，不能共用一句话。
+ */
 @Composable
-fun BrowseEmpty(detail: String, modifier: Modifier = Modifier) {
+fun BrowseEmpty(title: String, detail: String, modifier: Modifier = Modifier) {
     StateMessage(
         icon = R.drawable.ic_inbox,
-        title = detail,
-        detail = "可以下拉或点右上角刷新重新读取。",
+        title = title,
+        detail = detail,
         tint = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = modifier,
     )
@@ -90,6 +98,42 @@ fun BrowseError(message: String, onRetry: () -> Unit, modifier: Modifier = Modif
         action = { TextButton(onClick = onRetry) { Text("重试") } },
         modifier = modifier,
     )
+}
+
+/**
+ * 导航失败的提示条。
+ *
+ * 与 [BrowseError] 的区别：整页错误态说明「这个目录没能加载出来」；导航失败是
+ * 「刚才那一步没走成」，所以它是一条窄提示，列表区仍然可用，顶栏与返回箭头照常。
+ * 同时给「重试」与「返回上一级」：两个都是用户此刻真正能做的下一步。
+ */
+@Composable
+fun BrowseNavError(
+    message: String,
+    onRetry: () -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        shape = MaterialTheme.shapes.medium,
+        tonalElevation = 0.dp,
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Text(text = message, style = MaterialTheme.typography.bodyMedium)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 4.dp),
+            ) {
+                TextButton(onClick = onRetry) { Text("重试") }
+                TextButton(onClick = onBack) { Text("返回上一级") }
+            }
+        }
+    }
 }
 
 @Composable

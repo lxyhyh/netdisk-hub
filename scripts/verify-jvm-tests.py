@@ -18,7 +18,11 @@ import os
 import sys
 import xml.etree.ElementTree as ET
 
-MIN_TESTS = 174
+# 已有用例不得减少。演进：174 → 190（T-208 导航契约 16 条）→ 205（呈现侧
+# BrowseLabels 为虚拟根 / 位置菜单 / 返回文案 +15）→ 234（状态层接线：
+# AppNavigationTest 21 条 + NavigationContractTest 补到 24 条）。
+# 只准上调：下调等于允许悄悄删测试（AGENTS.md 第 15 条）。
+MIN_TESTS = 234
 
 RESULT_DIR = "app/build/test-results/testDebugUnitTest"
 HTML_DIR = "app/build/reports/tests/testDebugUnitTest"
@@ -32,7 +36,7 @@ REQUIRED_CASES = [
     "titleFallsBackToTheProviderName",
     "emptyNamesProduceADefaultTitle",
     "subdirectoryTitleUsesTheDirectoryName",
-    "defaultSpaceIsMarkedInTheMenu",
+    "defaultSpaceIsMarkedInHubRoot",
     "onlyTheSelectedSortOptionCarriesADirection",
     "directionSuffixMatchesAscending",
     "subdirectoryLocationListsAncestors",
@@ -174,6 +178,36 @@ REQUIRED_CASES = [
     "sortingByAnotherOptionStartsAscending",
     "breadcrumbJumpReturnsToAnEarlierLevel",
     "breadcrumbJumpToTheCurrentLevelDoesNotReload",
+    # T-208 统一文件树导航契约（NavigationContractTest，16 条）。
+    # 这些用例名是「导航态 + 返回目标 + 条目可用操作」的唯一自动化证据，
+    # 删改任意一条都要先确认 T-208 的 A 档验收仍然成立。
+    "hubRootBackTargetExitsTheApp",
+    "spaceRootBackTargetReturnsToHubRoot",
+    "firstLevelDirectoryBackTargetReturnsToItsSpaceRoot",
+    "nestedDirectoryBackTargetReturnsToTheParentDirectory",
+    "canSearchIsFalseOnlyAtHubRoot",
+    "spaceEntryOnlyOffersEnter",
+    "remoteDirectoryEntryOffersEnterOnly",
+    "remoteFileEntryOffersDownloadOnly",
+    "spaceEntriesNeverCarryDirectoryOperations",
+    "hubRootListsEverySpaceAsItsOwnEntryType",
+    "spaceDirectoryListsRemoteEntriesOfThatSpace",
+    "spaceRootListsRemoteEntriesOfTheEnteredSpace",
+    "hubRootIgnoresTheQueryWhenListingSpaceEntries",
+    "spaceIdOfIsNullAtHubRoot",
+    "remoteEntryConversionKeepsTheProviderPathVerbatim",
+    "parentPathStopsAtTheRoot",
+    # T-208 状态层接线（AppNavigationTest + NavigationContractTest 追加）。
+    # 纯函数契约正确不等于状态机按契约走：这 7 条断言的是「AppController 真的
+    # 写 nav / 真的按 backTarget 返回」，是 A 档 A1「三档返回目标由测试覆盖」
+    # 的落地证据，删掉等于让 T-208 回到「契约对、接线没测」的状态。
+    "loginLandsOnTheHubRoot",
+    "enteringASpaceMovesToItsSpaceRoot",
+    "goHubRootReturnsToTheSpaceList",
+    "backFromASpaceRootReturnsToTheHubRoot",
+    "backAtTheHubRootIsANoOp",
+    "refreshAtTheHubRootReloadsTheSpaces",
+    "trailEndsAtTheCurrentDirectory",
 ]
 
 

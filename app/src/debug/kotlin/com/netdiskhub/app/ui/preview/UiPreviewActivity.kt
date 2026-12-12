@@ -15,6 +15,7 @@ import com.netdiskhub.app.ui.BrowseScreen
 import com.netdiskhub.app.ui.BrowseTopBar
 import com.netdiskhub.app.ui.LoginActions
 import com.netdiskhub.app.ui.LoginScreen
+import com.netdiskhub.app.ui.NavState
 import com.netdiskhub.app.ui.RemoteEntry
 import com.netdiskhub.app.ui.SortOption
 import com.netdiskhub.app.ui.SpaceEntry
@@ -70,18 +71,32 @@ class UiPreviewActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * 预览状态。
+     *
+     * 导航态（[NavState]）与旧的 spaces / currentSpaceId / trail 同时给值：
+     * 重构期间界面可能读其中任一套，两套不一致会让截图看起来自相矛盾。
+     * [PreviewCaseHolder.CASE_HUB_ROOT] 是唯一停在虚拟根目录的用例。
+     */
     private fun browseState(case: String): AppUiState {
         val base = AppUiState(
             loggedIn = true,
             providerName = "坚果云",
+            // 三个空间：虚拟根目录截图要能看出「列的是多个空间，不是一个空间的内部」，
+            // 两个也可能被误读成一主一次，故取三项；默认空间带标记（isDefault）。
             spaces = listOf(
                 SpaceEntry(id = "space-default", name = "我的坚果云", isDefault = true),
                 SpaceEntry(id = "space-team", name = "团队空间", isDefault = false),
+                SpaceEntry(id = "space-shared", name = "共享给我的", isDefault = false),
             ),
             currentSpaceId = "space-default",
             trail = listOf("/"),
+            nav = NavState.SpaceRoot("space-default"),
         )
         return when (case) {
+            // 虚拟根目录：列出全部空间，每个空间以文件夹条目呈现。这里不带任何远端
+            // 条目，也不应出现搜索入口（docs/design/UI_DIRECTION.md 3.2、3.6）。
+            PreviewCaseHolder.CASE_HUB_ROOT -> base.copy(nav = NavState.HubRoot, trail = listOf("/"))
             PreviewCaseHolder.CASE_EMPTY -> base.copy(entries = emptyList())
             PreviewCaseHolder.CASE_LOADING -> base.copy(entries = emptyList(), listLoading = true)
             PreviewCaseHolder.CASE_ERROR -> base.copy(
@@ -92,6 +107,14 @@ class UiPreviewActivity : ComponentActivity() {
             PreviewCaseHolder.CASE_SUBDIRECTORY -> base.copy(
                 trail = listOf("/", "/documents"),
                 entries = subdirectoryEntries(),
+                nav = NavState.RemoteDirectory("space-default", "/documents"),
+            )
+            // 位置菜单必须停在有祖先的目录里才拍得到内容：根目录下没有可跳回的上层，
+            // 菜单会是空的。T-208 之后这里只应有「位置」小节，不再有「空间」小节。
+            PreviewCaseHolder.CASE_LOCATION_MENU -> base.copy(
+                trail = listOf("/", "/documents"),
+                entries = subdirectoryEntries(),
+                nav = NavState.RemoteDirectory("space-default", "/documents"),
             )
             else -> base.copy(entries = sampleEntries())
         }
@@ -139,12 +162,19 @@ class UiPreviewActivity : ComponentActivity() {
         modifiedMs = modifiedMs,
     )
 
-    /** 预览不做任何跳转，点下去只当没发生。 */
+    /**
+     * 预览不做任何跳转，点下去只当没发生。
+     *
+     * 新增的 enterSpace / goHubRoot 同样是空实现：预览只负责把三种导航态渲染出来，
+     * 真正的状态搬运在 AppController 里，由 JVM 用例断言。
+     */
     private object NoopBrowseActions : BrowseActions {
         override fun back() = Unit
         override fun refresh() = Unit
         override fun logout() = Unit
         override fun selectSpace(spaceId: String) = Unit
+        override fun enterSpace(spaceId: String) = Unit
+        override fun goHubRoot() = Unit
         override fun queryChange(value: String) = Unit
         override fun clearQuery() = Unit
         override fun jumpTo(index: Int) = Unit
@@ -162,7 +192,10 @@ class UiPreviewActivity : ComponentActivity() {
 
 /** 预览用例名常量。只存在于 debug 变体。 */
 object PreviewCaseHolder {
+    /** 空间根目录：`browse` 一直是根 trail，T-208 之后它就是「进入某个空间后的首屏」。 */
     const val CASE_BROWSE: String = "browse"
+    /** 虚拟根目录：列出全部空间，每个空间以文件夹条目呈现。 */
+    const val CASE_HUB_ROOT: String = "hub_root"
     const val CASE_SUBDIRECTORY: String = "subdirectory"
     const val CASE_EMPTY: String = "empty"
     const val CASE_LOADING: String = "loading"
@@ -176,6 +209,7 @@ object PreviewCaseHolder {
 
     /** 截图用例的固定顺序：新增用例必须同时改这里与 build.yml 的两处清单。 */
     val ALL: List<String> = listOf(
+        CASE_HUB_ROOT,
         CASE_BROWSE,
         CASE_SUBDIRECTORY,
         CASE_SEARCH,

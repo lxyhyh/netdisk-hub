@@ -40,7 +40,7 @@ jobs:
       # app/src/debug/.../UiPreviewActivity.kt 的 PreviewCaseHolder.ALL，
       # 两者不一致会让截图校验步骤失败（下一步的脚本会对比）。
       UI_SCREENSHOT_CASES: >-
-        browse subdirectory search location_menu overflow_menu logout_confirm
+        hub_root browse subdirectory search location_menu overflow_menu logout_confirm
         dark empty loading error login
 
     steps:

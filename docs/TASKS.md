@@ -22,7 +22,7 @@
 | T-102 | 实现 MockProvider（两个假 Adapter 验证 seam） | 1 | **已完成** |
 | T-103 | Kotlin UseCase 层与契约测试 | 1 | **已完成** |
 | T-104 | CRAP ≤6 与 lint / typecheck / test 门禁接入 | 1 | **已完成** |
-| T-201 | 坚果云原生登录与文件操作离线实现 | 2 | **离线实现完成，未注册进 Provider 列表** |
+| T-201 | 坚果云原生登录与文件操作离线实现 | 2 | **已完成（离线实现）**：登录 + 九项文件操作按官方协议在 Rust Adapter 落地；`provider_ids()` / `NetdiskClient::new` 的注册由 T-201b 完成（见 `rust/core/src/ffi.rs:38-44`） |
 | T-201b | 坚果云生产 HTTP 传输层（ADR-006 + 流式传输 + 注册 Provider） | 2 | **已完成**（四阶段全部落地：ADR 已批准、ureq 传输层已接入、流式已完成、Provider 已注册） |
 | T-202 | 坚果云 Android 端到端功能切片（登录 / 目录浏览 / 下载） | 2 | **已完成**（登录页 + 目录页 + SAF 下载 + 会话管理全部落地，33 条仪器测试在 CI 全绿） |
 | T-203 | 坚果云文件上传（含分片） | 2 | **进行中**（工作 A 已完成；工作 B 取证已完成并判 A；工作 C 依赖 T-202 真实设备验收） |
@@ -2810,11 +2810,11 @@ D1. CI：build（仪器测试全绿 + 截图）、test（JVM 全绿且 `verify-j
 
 ## 阶段 2：单网盘纵向切片
 
-- **T-201 首个网盘登录（原生协议）（离线实现完成：登录 + 九项文件操作已按官方协议在 Rust Adapter 落地，104 个 Rust 单测全绿；**未联网、未注册进 provider_ids()**）**
+- **T-201 首个网盘登录（原生协议）（离线实现完成：登录 + 九项文件操作已按官方协议在 Rust Adapter 落地，104 个 Rust 单测全绿；**未联网；注册进 `provider_ids()` 由 T-201b 完成**，见 `rust/core/src/ffi.rs:38-44`）**
 - **T-201b 坚果云生产 HTTP 传输层（已完成：ADR-006 已批准，ureq 3.5.2 传输层接入 execute / send_file / download_to，流式上传下载与 Provider 注册全部落地，172 条 Rust 测试 + 25 条仪器测试在 CI 全绿）**
 - **T-202 登录 / 列目录 / 下载端到端切片（已完成：Compose 登录页与目录页、AppController 状态机、SAF 下载链路全部落地，33 条仪器测试在 CI 全绿；仍未登录真实账号）**
 - **T-203 文件上传（含分片）（任务卡已定稿，待启动：工作 A 修 resume_from 对称防护、工作 B 补齐分片协议证据可立即做；工作 C 端到端上传依赖 T-202 真实设备验收）**
-- **T-206 官方 Android 客户端环境复刻（代码已落地：公共 ClientEnv + Provider 画像两层、坚果云 UA / Accept-Language / machine_name / Authorization 全部改为按真实环境生成、官方同款腾讯验证码 H5 内嵌并把 ticket/randstr 交回原生登录；**CI 尚未跑，真实服务端未验证**）**
+- **T-206 官方 Android 客户端环境复刻（代码已落地：公共 ClientEnv + Provider 画像两层、坚果云 UA / Accept-Language / machine_name / Authorization 全部改为按真实环境生成、官方同款腾讯验证码 H5 内嵌并把 ticket/randstr 交回原生登录；**CI 已全绿（build / test / rust / quality-gate），真实服务端未验证**，与索引表 T-206 一行口径一致）**
 - **T-208 统一文件树导航重构（未启动：规范已定稿，虚拟根 / 空间文件夹 / 统一返回；任务 A 的 Space 导航轴需按本卡返工）**
 - T-204 删除 / 重命名 / 新建文件夹
 - T-205 变异测试 ≥90%
