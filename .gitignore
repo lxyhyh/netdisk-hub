@@ -40,3 +40,7 @@ rust/mutants.out/
 ci-tool-probe/**/build/
 *.profraw
 *.profdata
+
+# 交接文档：只给本机接手者看，不进仓库
+# （内容含开发机环境细节与本机路径，属于一次性交接材料，不作为仓库文档维护）
+docs/HANDOVER.md
