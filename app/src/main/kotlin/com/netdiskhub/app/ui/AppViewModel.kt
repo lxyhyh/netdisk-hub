@@ -59,6 +59,10 @@ class AppViewModel internal constructor(
 
     fun selectSpace(spaceId: String) = controller.selectSpace(spaceId)
 
+    fun enterSpace(spaceId: String) = controller.enterSpace(spaceId)
+
+    fun goHubRoot() = controller.goHubRoot()
+
     fun download(entry: RemoteEntry, target: SaveTarget) = controller.download(entry, target)
 
     fun onVerificationSucceeded(ticket: String, token: String) =

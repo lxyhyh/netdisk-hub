@@ -28,18 +28,18 @@ interface BrowseActions {
     /**
      * 虚拟根目录里点一个空间条目：进入该空间的根目录。
      *
-     * 默认实现复用 [selectSpace]（切到该空间并重新列根目录）：这是今天唯一已实现的
-     * 「进入空间」语义，所以没接新导航态的调用点也不会编译失败，更不会点了没反应。
-     * 真正的导航态跳转落地后，由实现方覆盖它。
+     * 抽象方法，不给默认实现：默认转发成 selectSpace 会绕过 [AppController.enterSpace]
+     * 的空间校验，并且漏接时会静默退化成错误语义。编译器强制每个实现者显式接线。
      */
-    fun enterSpace(spaceId: String) = selectSpace(spaceId)
+    fun enterSpace(spaceId: String)
 
     /**
      * 回到虚拟根目录：空间根目录的返回箭头与位置菜单的「我的文件」都走这里。
      *
-     * 默认实现复用 [back]：导航态由状态层接管之前，「往上一层」就是 [back] 的语义。
+     * 抽象方法，不给默认实现：默认转发成 back() 在空间内目录只会回到上一级，
+     * 到不了虚拟根（T-208 验收第 5 条要求位置菜单至少能回根目录）。
      */
-    fun goHubRoot() = back()
+    fun goHubRoot()
 
     fun queryChange(query: String)
     fun clearQuery()

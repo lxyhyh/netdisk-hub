@@ -106,6 +106,8 @@ private class BrowseActionBridge(
     override fun refresh() = viewModel.refresh()
     override fun logout() = viewModel.logout()
     override fun selectSpace(spaceId: String) = viewModel.selectSpace(spaceId)
+    override fun enterSpace(spaceId: String) = viewModel.enterSpace(spaceId)
+    override fun goHubRoot() = viewModel.goHubRoot()
     override fun queryChange(value: String) = viewModel.onQueryChanged(value)
     override fun clearQuery() = viewModel.clearQuery()
     override fun jumpTo(index: Int) = viewModel.jumpTo(index)
