@@ -20,9 +20,10 @@ import xml.etree.ElementTree as ET
 
 # 已有用例不得减少。演进：174 → 190（T-208 导航契约 16 条）→ 205（呈现侧
 # BrowseLabels 为虚拟根 / 位置菜单 / 返回文案 +15）→ 234（状态层接线：
-# AppNavigationTest 21 条 + NavigationContractTest 补到 24 条）。
+# AppNavigationTest 21 条 + NavigationContractTest 补到 24 条）→ 241
+# （t5 拆分 loadMore：PagingTest 7 条，降低 AppController.loadMore 的 CRAP）。
 # 只准上调：下调等于允许悄悄删测试（AGENTS.md 第 15 条）。
-MIN_TESTS = 234
+MIN_TESTS = 241
 
 RESULT_DIR = "app/build/test-results/testDebugUnitTest"
 HTML_DIR = "app/build/reports/tests/testDebugUnitTest"
@@ -208,6 +209,15 @@ REQUIRED_CASES = [
     "backAtTheHubRootIsANoOp",
     "refreshAtTheHubRootReloadsTheSpaces",
     "trailEndsAtTheCurrentDirectory",
+    # t5：把 loadMore 的决策抽成纯函数 pagingRequestOf 后的回归断言。
+    # 纯函数可测不等于接线没退化，这两条一起保证「虚拟根不翻页」与
+    # 「翻页按导航态路径、不按 trail」仍然成立。
+    "hubRootNeverPages",
+    "noMorePagesMeansNoRequest",
+    "alreadyLoadingMoreMeansNoRequest",
+    "missingCursorMeansNoRequest",
+    "spaceRootPagesTheRootPath",
+    "directoryPagesTheNavigationPathNotTheTrail",
 ]
 
 

@@ -275,22 +275,17 @@ class AppController(
         submit { performSelectSpace(handle, spaceId) }
     }
 
-    /** 继续加载下一页；游标与 hasMore 原样来自上页响应，不做猜测。 */
+    /**
+     * 继续加载下一页；游标与 hasMore 原样来自上页响应，不做猜测。
+     *
+     * 该不该发、发给哪个路径由 [pagingRequestOf] 判定（虚拟根目录没有分页，
+     * 那条规则在纯函数里，不在这里重复）。路径与 nav 同源，不按 trail 取。
+     */
     fun loadMore() {
-        val snapshot = state()
-        // 虚拟根目录列的是空间，没有分页；这里不替它请求目录内容。
-        if (snapshot.nav is NavState.HubRoot) {
-            return
-        }
-        if (!snapshot.hasMore || snapshot.loadingMore) {
-            return
-        }
-        val cursor = snapshot.nextCursor ?: return
+        val request = pagingRequestOf(state()) ?: return
         val handle = synchronized(lock) { session } ?: return
-        // 路径与 nav 同源，避免翻页时按 trail 取到一个已经过期的位置。
-        val path = providerPathOf(snapshot.nav) ?: return
         update { it.copy(loadingMore = true) }
-        submit { performLoad(handle, path, cursor) }
+        submit { performLoad(handle, request.path, request.cursor) }
     }
 
     /** 下载：先落到私有缓存临时文件，再写用户选定的保存目标，最后清理临时文件。 */
