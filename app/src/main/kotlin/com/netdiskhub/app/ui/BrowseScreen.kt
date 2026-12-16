@@ -3,8 +3,10 @@ package com.netdiskhub.app.ui
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -70,6 +72,18 @@ fun BrowseScreen(
     // 虚拟根目录没有搜索入口（跨空间搜索尚不存在），因此这里也不显示匹配数。
     val searching = state.searching && state.nav !is NavState.HubRoot
     Column(modifier = modifier.fillMaxSize()) {
+        // 刷新进行中：顶栏下方一条 2dp 不确定进度条（Material3 标准控件）。
+        // 为什么需要它：Material3 下拉指示器在拖拽未达阈值时会缩回、虚拟根刷新又是瞬时的，
+        // 用户看不到任何反馈；这条进度条只要 refreshing 为 true 就可见，
+        // 下拉触发与溢出菜单「刷新」走同一条 actions.refresh 路径，两者都会亮起。
+        // 不插人为延时、不伪造「已刷新」提示。
+        if (state.refreshing) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp),
+            )
+        }
         // 导航失败（例如进入空间根目录时列目录失败）单独提示：它与 listError 分开，
         // 且是页面内的提示条，不遮挡顶栏——用户仍看得见自己在哪一层，也能直接返回。
         val navError = state.navError

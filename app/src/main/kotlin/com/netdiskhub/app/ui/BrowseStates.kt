@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -145,9 +147,14 @@ private fun StateMessage(
     modifier: Modifier = Modifier,
     action: (@Composable () -> Unit)? = null,
 ) {
+    // 空 / 错态也要能下拉刷新：PullToRefreshBox 依赖嵌套滚动消费手势，
+    // 不可滚动的 Column 接不住下拉。fillMaxSize 给 scroll 提供受约束的高度
+    // （minHeight = 视口高度），verticalScroll 只在内容超出时才真正滚动，
+    // 因此内容少时仍用 Arrangement.Center 居中，布局不变。
     Column(
         modifier = modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
