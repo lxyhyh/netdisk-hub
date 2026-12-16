@@ -4,6 +4,51 @@
 
 ## [未发布]
 
+### T-208：统一文件树导航重构（虚拟根 + 空间文件夹）（2026-12-16）
+
+**结论：把浏览页从「多空间并列 + 位置菜单切空间」改成一棵统一文件树 —— 首屏虚拟根目录列出全部空间（以普通文件夹条目呈现），进入后与普通目录完全同构。三种导航态 `HubRoot` / `SpaceRoot(spaceId)` / `RemoteDirectory(spaceId, path)` 全部是展示层可测的状态类型；返回语义统一为「目录 → 上一级；空间根 → 虚拟根；虚拟根 → 退出应用」；空间条目与远端条目类型分离（`SpaceEntry` vs `RemoteDirectoryEntry`），可用操作由类型决定；虚拟根目录不提供搜索入口；删掉顶栏的空间下拉，位置菜单只保留祖先跳转。CI 三项全绿（commit `c22519e`），界面只在模拟器与仪器测试中渲染过，真机尚未目视验收（C 档未做）。**
+
+#### 新增
+
+- `app/src/main/kotlin/com/netdiskhub/app/ui/NavigationState.kt`：`NavState`（`HubRoot` / `SpaceRoot` / `RemoteDirectory`）、`BackTarget`（`ExitApp` / `Navigate`）、`backTarget()`、`canSearch()`（虚拟根恒 `false`）、`spaceIdOf()`、`parentRemotePath()`。
+- `app/src/main/kotlin/com/netdiskhub/app/ui/HubEntry.kt`：`HubEntry` 密封接口、`RemoteDirectoryEntry`、`RemoteEntry.asRemoteDirectoryEntry(spaceId)`、`EntryAction` 与 `availableActions()`（空间条目只有 `ENTER`，远端目录 `ENTER`，远端文件 `DOWNLOAD`）。
+- `app/src/main/kotlin/com/netdiskhub/app/ui/Paging.kt`：`PagingRequest` 与 `pagingRequestOf(state)`，把 `loadMore` 的提前返回条件抽成纯函数（`b11a130`）。
+- 测试：`NavigationContractTest`（JVM 24 条）、`AppNavigationTest`（JVM 21 条）、`PagingTest`（JVM 7 条）、`BrowseLabelsTest` 新增 15 条。
+- 截图用例 `hub_root`（虚拟根，列出多个空间）：`PreviewCaseHolder.ALL` 与 `.github/workflows/build.yml` 的 `UI_SCREENSHOT_CASES` 同步为 12 项。
+
+#### 修改
+
+- `AppUiState.kt`：新增 `nav`、`navError` 与派生 `navEntries`（界面只渲染它，不自己判层级）；`SpaceEntry` 实现 `HubEntry`。
+- `AppController.kt`：`enter()` / `up()` / `jumpTo()` 写入导航态；新增 `enterSpace()` / `goHubRoot()`；登录成功（含会话恢复）一律停在 `HubRoot`（单空间 Provider 自动进入其根目录）；虚拟根下 `refresh()` 只刷新空间列表、`loadMore()` 不发目录请求。
+- `BrowseTopBar.kt` / `BrowseList.kt` / `BrowseScreen.kt` / `BrowseStates.kt` / `FilePresentation.kt`：删掉顶栏空间下拉；位置菜单只保留祖先跳转；列表改读 `navEntries`；三态顶栏文案与空 / 错 / 加载态。
+- `BrowseLabels.kt`：`spaceMenuLabel` 改为 `hubEntryLabel`（保留「（默认）」标记）；新增 `locationText` / `locationMenuItems` / `backActionLabel` / `emptyTitle` / `emptyDetail`。
+- `DirectoryTrail.kt`：新增 `providerPathOf(nav)` 与 `navStateForTrail(trail, spaceId)`。
+- `UiPreviewActivity.kt`：适配新契约并新增 `hub_root` 用例；`docs/SCOPE.md` §4.0 按 `ProviderGateway` 10 个方法校正。
+
+#### 修复（本任务内发现并修掉的两处）
+
+| 提交 | 问题 | 修法 |
+|---|---|---|
+| `b11a130` | `quality-gate` 的 Kotlin CRAP 只超一个方法：`AppController.loadMore` CRAP=7.09（复杂度 7，阈值 6）；复杂度 7 时即使覆盖率 100% 仍为 7 | 把提前返回条件收敛成纯函数 `pagingRequestOf(state)`（复杂度 5），删掉与 `providerPathOf` 语义重复的 HubRoot 分支，`loadMore` 降到复杂度 3；新增 `PagingTest` 7 条 |
+| `c22519e` | `BrowseActionBridge` 未覆盖 `enterSpace` / `goHubRoot`，走的是接口默认实现：`goHubRoot() = back()` 使空间内目录点位置菜单「我的文件」只回到上一级、到不了虚拟根（违反验收第 5 条）；`enterSpace` 默认走 `selectSpace` 绕过空间校验 | `BrowseActionBridge` 与 `AppViewModel` 显式转发 `enterSpace` / `goHubRoot`；删除两个语义错误的默认实现，改成抽象方法由编译器强制接线 |
+
+#### 测试与门禁
+
+- JVM：174 → **241**（+67：导航契约 24、状态层接线 21、分页纯函数 7、呈现文本 15）。
+- 仪器：**49 条不变**（`UiScreenshotTest` 仍只有 1 个 `@Test`，内部循环 12 个截图用例）。
+- 截图用例：11 → **12**（新增 `hub_root`；`browse` 复用为空间根目录；`location_menu` 保留原名、预期改为只有「位置」小节）。
+- 门禁：`scripts/verify-jvm-tests.py` 的 `MIN_TESTS` 174 → **241**、`REQUIRED_CASES` 150 → **179**（等价改名 `defaultSpaceIsMarkedInTheMenu` → `defaultSpaceIsMarkedInHubRoot`，新增导航契约 16 条、状态层接线 7 条、分页 6 条）；`EXPECTED_MIN = 49` 不变；阈值只升不降。
+- CI（commit `c22519e`，全部 success）：
+  - `test` run [49372220397](https://github.com/lxyhyh/netdisk-hub/actions/runs/49372220397)（JVM 241 条）
+  - `build` run [49372220791](https://github.com/lxyhyh/netdisk-hub/actions/runs/49372220791)（APK + 仪器 49 条 + 12 张截图）
+  - `quality-gate` run [49372263094](https://github.com/lxyhyh/netdisk-hub/actions/runs/49372263094)（CRAP 全部 ≤6，Rust 与 Kotlin 全过）
+- 相关提交：`a2a53da`（T-208 主实现）、`b11a130`（loadMore CRAP 修复）、`c22519e`（显式接线 enterSpace / goHubRoot）。
+
+#### 未验证
+
+- **真机尚未目视验收（C 档未做）**：只在模拟器截图与 CI 验证过，未在真实设备上核对首屏是否直接看到全部空间、系统返回键三档行为与触控滚动体验。
+- 真实坚果云账号下的空间列表与跨空间行为未验证（CI 不发真实请求）。
+
 ### 任务 A：浏览页信息架构重做；任务 B：会话持久化（2026-12-11）
 
 **结论：任务 A 把目录页从「多个独立控件拼在一张白底上」改成一套有主次的信息架构 —— 一个顶栏表达位置、搜索改为顶栏内临时态、排序与退出进溢出菜单、列表改成 56dp 连续行、补齐深浅色。任务 B 立项并实现 ADR-007：Rust 导出不透明会话字节，Kotlin 用 Android Keystore + AES-GCM 加密落盘，冷启动恢复时只发一次 getUserInfoV3 而不重发登录。两批改动均在 CI 实测，界面只在模拟器上渲染过，真实服务端与真机 Keystore 行为仍未验证。**
