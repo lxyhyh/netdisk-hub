@@ -374,15 +374,15 @@ private fun OverflowActions(
             }
             HorizontalDivider()
             DropdownMenuItem(
-                text = { Text(refreshActionLabel(state.listLoading)) },
+                text = { Text(refreshActionLabel(state.refreshing)) },
                 leadingIcon = {
-                    if (state.listLoading) {
+                    if (state.refreshing) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                     } else {
                         Icon(painterResource(R.drawable.ic_refresh), contentDescription = null)
                     }
                 },
-                enabled = !state.listLoading,
+                enabled = !state.refreshing,
                 onClick = {
                     onExpandedChange(false)
                     actions.refresh()

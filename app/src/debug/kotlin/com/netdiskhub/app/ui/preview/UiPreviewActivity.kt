@@ -3,8 +3,10 @@ package com.netdiskhub.app.ui.preview
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -32,6 +34,7 @@ class UiPreviewActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         val case = intent?.getStringExtra(EXTRA_CASE) ?: PreviewCaseHolder.CASE_BROWSE
         setContent {
             NetdiskTheme(darkTheme = PreviewCaseHolder.isDark(case)) {
@@ -40,7 +43,14 @@ class UiPreviewActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.background,
                 ) {
                     if (PreviewCaseHolder.isLogin(case)) {
-                        LoginScreen(state = loginState(), actions = NoopLoginActions)
+                        // 登录页在生产里位于 Scaffold 内容区，Scaffold 会为状态栏留出 insets；
+                        // 预览没有 Scaffold，这里补同样的顶部 insets，截图才与真机一致。
+                        // 浏览预览不需要：TopAppBar 自带 windowInsets，会自己延伸到状态栏下方。
+                        LoginScreen(
+                            state = loginState(),
+                            actions = NoopLoginActions,
+                            modifier = Modifier.statusBarsPadding(),
+                        )
                     } else {
                         BrowsePreview(case)
                     }

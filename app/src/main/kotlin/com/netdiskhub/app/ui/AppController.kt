@@ -140,13 +140,16 @@ class AppController(
      *
      * 虚拟根目录刷新的是空间列表（那里列的是空间，不是某个目录的内容）；
      * 空间内刷新的是当前目录。两者都不改变导航态。
+     *
+     * 刷新是「就地刷新」：同步把 [AppUiState.refreshing] 置成 true（否则下拉指示器
+     * 会立刻回弹），期间保留旧列表、不触发骨架屏（不设 listLoading、不清 entries）。
      */
     fun refresh() {
         if (state().nav is NavState.HubRoot) {
             refreshSpaces()
             return
         }
-        reload()
+        refreshCurrentDirectory()
     }
 
     /**
@@ -607,14 +610,22 @@ class AppController(
         val handle = synchronized(lock) { session }
         if (handle == null) {
             // 没有会话就没有空间可列；与列目录同一种提示，界面才知道该怎么办。
-            update { it.copy(listLoading = false, listError = sessionMissingMessage()) }
+            update { it.copy(listLoading = false, refreshing = false, listError = sessionMissingMessage()) }
             return
         }
+        // 同步置位：PullToRefreshBox 的指示器下一帧就要看到 true，不能等后台任务。
+        // 失败由 navError 提示（BrowseScreen 在列表上方渲染的提示条），所以这里只清旧错。
+        update { it.copy(refreshing = true, navError = null) }
         submit {
             val listed = when (val result = gateway.spaces(handle)) {
                 is UseCaseResult.Success -> result.value
                 is UseCaseResult.Failure -> {
-                    update { it.copy(navError = messageFor(result.error.kind, result.error.detail)) }
+                    update {
+                        it.copy(
+                            refreshing = false,
+                            navError = messageFor(result.error.kind, result.error.detail),
+                        )
+                    }
                     return@submit
                 }
             }
@@ -624,6 +635,7 @@ class AppController(
                     spaces = entries,
                     currentSpaceId = current.currentSpaceId ?: defaultSpaceIdOf(entries),
                     navError = null,
+                    refreshing = false,
                 )
             }
         }
@@ -714,7 +726,7 @@ class AppController(
     private fun reloadPath(path: String) {
         val handle = synchronized(lock) { session }
         if (handle == null) {
-            update { it.copy(listLoading = false, listError = sessionMissingMessage()) }
+            update { it.copy(listLoading = false, refreshing = false, listError = sessionMissingMessage()) }
             return
         }
         update {
@@ -724,9 +736,49 @@ class AppController(
                 hasMore = false,
                 listLoading = true,
                 listError = null,
+                refreshing = false,
             )
         }
         submit { performLoad(handle, path, null) }
+    }
+
+    /**
+     * 空间内刷新：同步置 refreshing、保留旧列表，后台重新取第一页。
+     *
+     * 不走 [reloadPath]：那是导航用的清空式加载（会清空 entries、显示骨架屏），
+     * 刷新要的是「旧列表留在原地、只转指示器」。无会话时与列目录同一种提示。
+     */
+    private fun refreshCurrentDirectory() {
+        val handle = synchronized(lock) { session }
+        if (handle == null) {
+            update { it.copy(refreshing = false, listLoading = false, listError = sessionMissingMessage()) }
+            return
+        }
+        val path = providerPathOf(state().nav) ?: ROOT_PATH
+        update { it.copy(refreshing = true, listError = null) }
+        submit { performRefresh(handle, path) }
+    }
+
+    private fun performRefresh(handle: SessionHandle, path: String) {
+        when (val result = gateway.listFiles(handle, path, cursor = null)) {
+            // 成功：applyPage 负责替换 entries 并清 refreshing。
+            is UseCaseResult.Success -> applyPage(result.value, appending = false)
+            is UseCaseResult.Failure -> applyRefreshFailure(result.error)
+        }
+    }
+
+    /**
+     * 刷新失败：保留旧列表，错误走 Snackbar（[AppUiState.notice]，方案 A）。
+     *
+     * 不写 listError：保留旧列表时它会被 BrowseBody 的 entries 非空分支挡住，
+     * 写进去只会变成看不见的假状态；空目录下也不该把「刷新失败」伪装成「目录是空的」。
+     * 无论哪条路，refreshing 都必须清回 false。
+     */
+    private fun applyRefreshFailure(error: UseCaseError) {
+        val text = messageFor(error.kind, error.detail)
+        update {
+            it.copy(refreshing = false, notice = UiNotice(text, true))
+        }
     }
 
     /** 回到虚拟根目录时清掉上一个目录的残留：它属于别的位置，不该在这里被读到。 */
@@ -737,6 +789,7 @@ class AppController(
             hasMore = false,
             loadingMore = false,
             listLoading = false,
+            refreshing = false,
             listError = null,
         )
     }
@@ -757,6 +810,7 @@ class AppController(
                 hasMore = page.hasMore && page.nextCursor != null,
                 listLoading = false,
                 loadingMore = false,
+                refreshing = false,
                 listError = null,
             )
         }
@@ -768,6 +822,7 @@ class AppController(
             it.copy(
                 listLoading = false,
                 loadingMore = false,
+                refreshing = false,
                 listError = if (appending) it.listError ?: text else text,
             )
         }

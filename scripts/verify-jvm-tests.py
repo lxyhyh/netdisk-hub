@@ -21,9 +21,10 @@ import xml.etree.ElementTree as ET
 # 已有用例不得减少。演进：174 → 190（T-208 导航契约 16 条）→ 205（呈现侧
 # BrowseLabels 为虚拟根 / 位置菜单 / 返回文案 +15）→ 234（状态层接线：
 # AppNavigationTest 21 条 + NavigationContractTest 补到 24 条）→ 241
-# （t5 拆分 loadMore：PagingTest 7 条，降低 AppController.loadMore 的 CRAP）。
+# （t5 拆分 loadMore：PagingTest 7 条，降低 AppController.loadMore 的 CRAP）
+# → 247（真机反馈修复：RefreshStateTest 6 条，刷新指示器 / 保留旧列表语义）。
 # 只准上调：下调等于允许悄悄删测试（AGENTS.md 第 15 条）。
-MIN_TESTS = 241
+MIN_TESTS = 247
 
 RESULT_DIR = "app/build/test-results/testDebugUnitTest"
 HTML_DIR = "app/build/reports/tests/testDebugUnitTest"
@@ -218,6 +219,15 @@ REQUIRED_CASES = [
     "missingCursorMeansNoRequest",
     "spaceRootPagesTheRootPath",
     "directoryPagesTheNavigationPathNotTheTrail",
+    # 真机反馈修复（t9）：下拉刷新必须有即时反馈且不丢旧列表。
+    # 这 6 条锁住 refreshing 状态机：同步置位 / 成功清除 / 失败走 Snackbar
+    # 并保留旧列表 / 虚拟根与空目录同样反馈 / 无会话出口不能卡在 true。
+    "refreshShowsIndicatorSynchronouslyAndKeepsOldEntries",
+    "refreshFailureClearsIndicatorAndShowsAnErrorNotice",
+    "emptyDirectoryRefreshStillShowsIndicator",
+    "hubRootRefreshShowsIndicatorAndKeepsSpaces",
+    "hubRootRefreshFailureClearsIndicatorAndKeepsSpaces",
+    "refreshWithoutASessionDoesNotStickTheIndicator",
 ]
 
 

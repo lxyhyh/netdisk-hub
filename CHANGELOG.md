@@ -6,7 +6,7 @@
 
 ### T-208：统一文件树导航重构（虚拟根 + 空间文件夹）（2026-12-16）
 
-**结论：把浏览页从「多空间并列 + 位置菜单切空间」改成一棵统一文件树 —— 首屏虚拟根目录列出全部空间（以普通文件夹条目呈现），进入后与普通目录完全同构。三种导航态 `HubRoot` / `SpaceRoot(spaceId)` / `RemoteDirectory(spaceId, path)` 全部是展示层可测的状态类型；返回语义统一为「目录 → 上一级；空间根 → 虚拟根；虚拟根 → 退出应用」；空间条目与远端条目类型分离（`SpaceEntry` vs `RemoteDirectoryEntry`），可用操作由类型决定；虚拟根目录不提供搜索入口；删掉顶栏的空间下拉，位置菜单只保留祖先跳转。CI 三项全绿（commit `c22519e`），界面只在模拟器与仪器测试中渲染过，真机尚未目视验收（C 档未做）。**
+**结论：把浏览页从「多空间并列 + 位置菜单切空间」改成一棵统一文件树 —— 首屏虚拟根目录列出全部空间（以普通文件夹条目呈现），进入后与普通目录完全同构。三种导航态 `HubRoot` / `SpaceRoot(spaceId)` / `RemoteDirectory(spaceId, path)` 全部是展示层可测的状态类型；返回语义统一为「目录 → 上一级；空间根 → 虚拟根；虚拟根 → 退出应用」；空间条目与远端条目类型分离（`SpaceEntry` vs `RemoteDirectoryEntry`），可用操作由类型决定；虚拟根目录不提供搜索入口；删掉顶栏的空间下拉，位置菜单只保留祖先跳转。CI 三项全绿（commit `c22519e`）；用户首轮真机验收发现的状态栏与下拉刷新两个问题已修复（见「真机反馈修复」），修复后的版本**真机复验待做**。**
 
 #### 新增
 
@@ -32,12 +32,28 @@
 | `b11a130` | `quality-gate` 的 Kotlin CRAP 只超一个方法：`AppController.loadMore` CRAP=7.09（复杂度 7，阈值 6）；复杂度 7 时即使覆盖率 100% 仍为 7 | 把提前返回条件收敛成纯函数 `pagingRequestOf(state)`（复杂度 5），删掉与 `providerPathOf` 语义重复的 HubRoot 分支，`loadMore` 降到复杂度 3；新增 `PagingTest` 7 条 |
 | `c22519e` | `BrowseActionBridge` 未覆盖 `enterSpace` / `goHubRoot`，走的是接口默认实现：`goHubRoot() = back()` 使空间内目录点位置菜单「我的文件」只回到上一级、到不了虚拟根（违反验收第 5 条）；`enterSpace` 默认走 `selectSpace` 绕过空间校验 | `BrowseActionBridge` 与 `AppViewModel` 显式转发 `enterSpace` / `goHubRoot`；删除两个语义错误的默认实现，改成抽象方法由编译器强制接线 |
 
-#### 测试与门禁
+#### 真机反馈修复（t8 / t9 / t10）
 
-- JVM：174 → **241**（+67：导航契约 24、状态层接线 21、分页纯函数 7、呈现文本 15）。
+用户首轮真机验收（C 档）发现两个问题，均已修复；**二轮真机复验待做**。
+
+1. **状态栏白色区域 / 图标不可见**（属既有缺陷，非 T-208 引入：基线 `789808b` 的 `MainActivity` 同样没有 `enableEdgeToEdge()`）
+   - `MainActivity` 与 debug 预览 `UiPreviewActivity` 的 `onCreate` 增加 `enableEdgeToEdge()`。
+   - 预览壳的 `LoginScreen` 补 `Modifier.statusBarsPadding()`，与生产里 `Scaffold` 为状态栏留出的 insets 一致（浏览预览由 `TopAppBar` 自带 windowInsets 处理）。
+2. **下拉刷新无反馈**（既有实现把指示器绑在 `listLoading && entries.isNotEmpty()`，刷新时既不置位、空目录下也永远看不到）
+   - `AppUiState` 新增 `refreshing: Boolean`，与 `listLoading` 分开：刷新期间保留旧列表、不显示骨架屏。
+   - `AppController.refresh()` 同步置 `refreshing = true` 再走后台（虚拟根刷新空间列表、空间内刷新当前目录），成功/失败/无会话等所有出口都必须把 `refreshing` 清回 `false`。
+   - 刷新失败保留旧列表，错误走 Snackbar（`notice`），不写 `listError`。
+   - `BrowseScreen` 的 `PullToRefreshBox.isRefreshing = state.refreshing`；`BrowseTopBar` 溢出菜单刷新项的文案、进度图标与 `enabled` 改用 `state.refreshing`。
+   - 测试：`RefreshStateTest`（JVM 6 条）覆盖同步置位、保留旧列表、空目录反馈、虚拟根刷新、失败清除与无会话出口。
+   - 门禁：`scripts/verify-jvm-tests.py` 的 `MIN_TESTS` 241 → **247**，`REQUIRED_CASES` 179 → **185**（追加 6 条刷新状态用例）；只升不降。
+   - 本批改动尚在本地工作区、未提交也未跑 CI，**CI 结果以提交后为准**。
+
+#### 测试与门禁（截至真机反馈修复为 JVM 247 条）
+
+- JVM：174 → **247**（+73：导航契约 24、状态层接线 21、分页纯函数 7、呈现文本 15、刷新状态 6）。
 - 仪器：**49 条不变**（`UiScreenshotTest` 仍只有 1 个 `@Test`，内部循环 12 个截图用例）。
 - 截图用例：11 → **12**（新增 `hub_root`；`browse` 复用为空间根目录；`location_menu` 保留原名、预期改为只有「位置」小节）。
-- 门禁：`scripts/verify-jvm-tests.py` 的 `MIN_TESTS` 174 → **241**、`REQUIRED_CASES` 150 → **179**（等价改名 `defaultSpaceIsMarkedInTheMenu` → `defaultSpaceIsMarkedInHubRoot`，新增导航契约 16 条、状态层接线 7 条、分页 6 条）；`EXPECTED_MIN = 49` 不变；阈值只升不降。
+- 门禁：`scripts/verify-jvm-tests.py` 的 `MIN_TESTS` 174 → **247**、`REQUIRED_CASES` 150 → **185**（等价改名 `defaultSpaceIsMarkedInTheMenu` → `defaultSpaceIsMarkedInHubRoot`，新增导航契约 16 条、状态层接线 7 条、分页 6 条、刷新状态 6 条）；`EXPECTED_MIN = 49` 不变；阈值只升不降。
 - CI（commit `c22519e`，全部 success）：
   - `test` run [49372220397](https://github.com/lxyhyh/netdisk-hub/actions/runs/49372220397)（JVM 241 条）
   - `build` run [49372220791](https://github.com/lxyhyh/netdisk-hub/actions/runs/49372220791)（APK + 仪器 49 条 + 12 张截图）
@@ -46,7 +62,8 @@
 
 #### 未验证
 
-- **真机尚未目视验收（C 档未做）**：只在模拟器截图与 CI 验证过，未在真实设备上核对首屏是否直接看到全部空间、系统返回键三档行为与触控滚动体验。
+- **真机复验待做**：用户首轮真机验收发现并修复了状态栏与下拉刷新两个问题（见上「真机反馈修复」），修复后的版本尚未在真机上做二轮复验；首屏是否直接看到全部空间、系统返回键三档行为、触控与滚动体验仍以真机复验为准。
+- 真机反馈修复（t8/t9/t10）的本批改动尚未提交、未跑 CI，CI 结果以提交后为准。
 - 真实坚果云账号下的空间列表与跨空间行为未验证（CI 不发真实请求）。
 
 ### 任务 A：浏览页信息架构重做；任务 B：会话持久化（2026-12-11）

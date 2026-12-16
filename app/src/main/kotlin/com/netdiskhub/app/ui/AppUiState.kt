@@ -36,6 +36,13 @@ data class AppUiState(
     val trail: List<String> = rootTrail(),
     val entries: List<RemoteEntry> = emptyList(),
     val listLoading: Boolean = false,
+    /**
+     * 刷新当前位置正在进行（下拉刷新 / 刷新按钮）。
+     *
+     * 与 [listLoading] 分开：刷新期间保留旧列表、不显示骨架屏，
+     * 界面据此显示标准的刷新指示器；所有请求出口都必须把它清回 false。
+     */
+    val refreshing: Boolean = false,
     val listError: String? = null,
     val nextCursor: String? = null,
     val hasMore: Boolean = false,

@@ -89,7 +89,7 @@ fun BrowseScreen(
             )
         }
         PullToRefreshBox(
-            isRefreshing = state.listLoading && entries.isNotEmpty(),
+            isRefreshing = state.refreshing,
             onRefresh = actions::refresh,
             modifier = Modifier
                 .fillMaxWidth()
